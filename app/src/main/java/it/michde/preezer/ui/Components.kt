@@ -1,0 +1,454 @@
+package it.michde.preezer.ui
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import it.michde.preezer.data.Track
+import kotlinx.coroutines.CancellationException
+import java.text.NumberFormat
+import java.util.Locale
+
+@Composable
+fun Artwork(url: String?, modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(8.dp)) {
+    AsyncImage(
+        model = url,
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = modifier.clip(shape).background(MaterialTheme.colorScheme.surfaceVariant),
+    )
+}
+
+/** Card copertina + testo. Su TV il focus del telecomando la ingrandisce e la contorna. */
+@Composable
+fun MediaCard(
+    title: String,
+    subtitle: String?,
+    image: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier.width(150.dp),
+    circle: Boolean = false,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val scale by animateFloatAsState(if (focused) 1.05f else 1f, label = "cardScale")
+    Surface(
+        onClick = onClick,
+        interactionSource = interaction,
+        shape = RoundedCornerShape(12.dp),
+        color = if (focused) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent,
+        border = if (focused) BorderStroke(3.dp, MaterialTheme.colorScheme.primary) else null,
+        modifier = modifier.graphicsLayer { scaleX = scale; scaleY = scale },
+    ) {
+        Column(Modifier.padding(8.dp)) {
+            Artwork(
+                image,
+                Modifier.fillMaxWidth().aspectRatio(1f),
+                if (circle) CircleShape else RoundedCornerShape(8.dp),
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun SectionTitle(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = (-0.5).sp,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 8.dp),
+    )
+}
+
+/** Hero card in cima alla Home: scheda scura con alone viola, titolo pesante, FAB play viola. */
+@Composable
+fun FlowHero(
+    title: String,
+    subtitle: String,
+    onPlay: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onPlay,
+        shape = RoundedCornerShape(24.dp),
+        color = Color(0xFF121116),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+                            Color.Transparent,
+                        ),
+                    ),
+                ),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(20.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-1).sp,
+                        color = Color.White,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.80f),
+                    )
+                }
+                Spacer(Modifier.width(16.dp))
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(56.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Play,
+                            contentDescription = title,
+                            tint = Color.White,
+                            modifier = Modifier.size(30.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun <T> Shelf(title: String, items: List<T>, key: (T) -> Any, card: @Composable (T) -> Unit) {
+    if (items.isEmpty()) return
+    SectionTitle(title)
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        items(items, key = key) { card(it) }
+    }
+}
+
+/** Righe brano: tocco = ascolto (completo con ARL, altrimenti anteprima), icona esterna = app Deezer. */
+fun LazyListScope.trackItems(
+    tracks: List<Track>,
+    vm: AppViewModel,
+    onOpen: (Track) -> Unit,
+    showArt: Boolean = true,
+    limit: Int = tracks.size,
+) {
+    itemsIndexed(tracks.take(limit), key = { i, t -> "track-${t.id}-$i" }) { i, track ->
+        val current = vm.player.current
+        TrackRow(
+            track = track,
+            isCurrent = current?.id == track.id,
+            showArt = showArt,
+            number = i + 1,
+            onPlay = { vm.player.play(tracks, i) },
+            onOpen = { onOpen(track) },
+            onDownload = { vm.download(track) },
+            isDownloading = track.id in vm.downloadingIds,
+            isDownloaded = track.id in vm.downloadedIds,
+            isFavorite = track.id in vm.favoriteIds,
+            onToggleFavorite = { vm.toggleFavorite(track) },
+        )
+    }
+}
+
+@Composable
+fun TrackRow(
+    track: Track,
+    isCurrent: Boolean,
+    showArt: Boolean,
+    number: Int,
+    onPlay: () -> Unit,
+    onOpen: () -> Unit,
+    onDownload: (() -> Unit)? = null,
+    isDownloading: Boolean = false,
+    isDownloaded: Boolean = false,
+    isFavorite: Boolean = false,
+    onToggleFavorite: (() -> Unit)? = null,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val highlight = when {
+        focused -> MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+        isCurrent -> MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+        else -> Color.Transparent
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(highlight)
+            .clickable(interactionSource = interaction, indication = ripple(), onClick = onPlay)
+            .alpha(if (track.hasPreview) 1f else 0.45f)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+    ) {
+        if (showArt) {
+            Artwork(track.album?.coverMedium, Modifier.size(48.dp), RoundedCornerShape(6.dp))
+        } else {
+            Text(
+                "$number",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.width(32.dp),
+            )
+        }
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(
+                track.displayTitle,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                listOfNotNull(if (track.explicit) "E" else null, track.artist?.name).joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (onToggleFavorite != null) {
+            IconButton(onClick = onToggleFavorite) {
+                Icon(
+                    Icons.Heart,
+                    contentDescription = if (isFavorite) "Rimuovi dai preferiti" else "Aggiungi ai preferiti",
+                    modifier = Modifier.size(20.dp),
+                    tint = if (isFavorite) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+        }
+        IconButton(onClick = onOpen) {
+            Icon(
+                Icons.OpenExternal,
+                contentDescription = "Ascolta su Deezer",
+                modifier = Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (onDownload != null) {
+            IconButton(onClick = onDownload, enabled = !isDownloading) {
+                when {
+                    isDownloading -> CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp,
+                    )
+                    isDownloaded -> Icon(
+                        Icons.Check,
+                        contentDescription = "Già scaricato",
+                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    else -> Icon(Icons.Download, contentDescription = "Scarica", modifier = Modifier.size(20.dp))
+                }
+            }
+        }
+    }
+}
+
+/** Intestazione dettaglio in stile Deezer: copertina grande centrata, titolo pesante,
+ *  riga azioni con pulsante "Su Deezer" e FAB play viola a destra. */
+@Composable
+fun DetailHeader(
+    image: String?,
+    title: String,
+    subtitle: String?,
+    onPlayAll: (() -> Unit)?,
+    onOpen: (() -> Unit)?,
+    circle: Boolean = false,
+    extra: (@Composable () -> Unit)? = null,
+) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        Artwork(
+            image,
+            Modifier.widthIn(max = 280.dp).fillMaxWidth().aspectRatio(1f).align(Alignment.CenterHorizontally),
+            if (circle) CircleShape else RoundedCornerShape(16.dp),
+        )
+        Spacer(Modifier.height(16.dp))
+        Text(
+            title,
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = (-0.5).sp,
+            maxLines = 3,
+        )
+        if (!subtitle.isNullOrBlank()) {
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        extra?.invoke()
+        Spacer(Modifier.height(12.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            if (onOpen != null) {
+                OutlinedButton(onClick = onOpen, shape = RoundedCornerShape(24.dp)) {
+                    Icon(Icons.OpenExternal, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text("Su Deezer", Modifier.padding(start = 6.dp))
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            if (onPlayAll != null) {
+                Surface(
+                    onClick = onPlayAll,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(56.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Play,
+                            contentDescription = "Riproduci",
+                            tint = Color.White,
+                            modifier = Modifier.size(30.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Carica [load] all'ingresso nella schermata; spinner, errore con "Riprova", poi [content]. */
+@Composable
+fun <T> Loader(key: Any, load: suspend () -> T, content: @Composable (T) -> Unit) {
+    var attempt by remember(key) { mutableIntStateOf(0) }
+    val state by produceState<Load<T>>(Load.Loading, key, attempt) {
+        value = Load.Loading
+        value = try {
+            Load.Ready(load())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Load.Failed(e.userMessage())
+        }
+    }
+    when (val s = state) {
+        Load.Idle, Load.Loading -> Centered { CircularProgressIndicator() }
+        is Load.Failed -> ErrorMessage(s.message) { attempt++ }
+        is Load.Ready -> content(s.value)
+    }
+}
+
+@Composable
+fun Centered(content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) { content() }
+}
+
+@Composable
+fun ErrorMessage(message: String, onRetry: () -> Unit) {
+    Centered {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(message, color = MaterialTheme.colorScheme.error)
+            TextButton(onClick = onRetry) { Text("Riprova") }
+        }
+    }
+}
+
+@Composable
+fun Attribution() {
+    Text(
+        "Dati e anteprime da 30 s forniti da Deezer. L'ascolto completo avviene nell'app Deezer.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(16.dp),
+    )
+}
+
+fun formatDuration(seconds: Int): String = "%d:%02d".format(seconds / 60, seconds % 60)
+
+fun formatCount(n: Int): String = NumberFormat.getIntegerInstance(Locale.ITALY).format(n)

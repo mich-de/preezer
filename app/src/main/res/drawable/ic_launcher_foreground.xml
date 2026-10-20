@@ -1,0 +1,25 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Tre onde sovrapposte nella zona sicura (66dp centrali). -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:pathData="M30,46 Q38,36 46,46 T62,46 T78,46" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFD166"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:pathData="M30,58 Q38,48 46,58 T62,58 T78,58" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#B3FFFFFF"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:pathData="M30,70 Q38,60 46,70 T62,70 T78,70" />
+</vector>

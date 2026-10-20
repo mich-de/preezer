@@ -1,0 +1,19 @@
+# Build
+build/
+.gradle/
+.kotlin/
+local.properties
+.cxx/
+.externalNativeBuild/
+
+# IDE / artefatti
+.idea/
+*.iml
+captures/
+*.apk
+*.aab
+*.ap_
+*.log
+
+# OS
+.DS_Store

@@ -1,0 +1,26 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <!-- Banner Android TV: sfondo pieno e onde orizzontali. -->
+    <path android:fillColor="#FF0E6E73" android:pathData="M0,0h320v180h-320z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="9"
+        android:strokeLineCap="round"
+        android:pathData="M40,70 Q70,40 100,70 T160,70 T220,70 T280,70" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFD166"
+        android:strokeWidth="9"
+        android:strokeLineCap="round"
+        android:pathData="M40,100 Q70,70 100,100 T160,100 T220,100 T280,100" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#B3FFFFFF"
+        android:strokeWidth="9"
+        android:strokeLineCap="round"
+        android:pathData="M40,130 Q70,100 100,130 T160,130 T220,130 T280,130" />
+</vector>
