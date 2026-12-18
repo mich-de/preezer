@@ -43,7 +43,10 @@ Documentazione completa: `DOCUMENTAZIONE.md`.
 - `data/GwModels.kt` — `GwEnvelope.error: JsonElement`, `StreamPlan`.
 - `data/Crypto.kt` — `Blowfish` + `StripeDecryptor`.
 - `player/DeezerDataSource.kt` — ExoPlayer DataSource: URI sintetico `deezer://<trackId>?cdn=<urlencoded>`, decrittazione al volo, pass-through per http(s). Log `PreezerDS`.
-- `player/PreviewPlayer.kt` — full-track-first con fallback anteprima 30 s.
+- `player/PlaybackEngine.kt` — motore unico di processo (singleton): un solo ExoPlayer condiviso da UI e servizio, coda = playlist nativa (MediaItem `preezer://track/<id>` + metadata), stato Compose per la UI, persistenza coda/indice/posizione (`preezer_playback`) per resumption, skip su errore senza loop.
+- `player/ResolvingDataSource.kt` — risolve `preezer://track/<id>` al caricamento (thread di loading, bloccante): completo via `resolveStream` → `DeezerDataSource`, altrimenti anteprima fresca → HTTP pass-through. Cache risoluzioni ~4 min, invalidata su errore. `PreviewExpiry` = scadenza URL anteprime.
+- `player/PlaybackService.kt` — `MediaLibraryService` foreground `mediaPlayback`: albero auto in italiano (Preferiti/Recenti solo con ARL, Top brani, Playlist in classifica, Radio, Generi; liste ≤50, preferiti/recenti ≤30 id), ricerca + voice query in `onSetMediaItems`, contesto lista nel mediaId (`player/MediaIds.kt`) per ricostruire la coda, `onPlaybackResumption` dalla coda salvata.
+- `player/TrackMediaItems.kt` — mapping Track→MediaItem/metadata (titolo/artista/album/artwork/durata).
 - `ui/AppViewModel.kt` — ARL persistita (SharedPreferences `arl`, `arl_email`, `arl_password`, `arl_username`), `loginState`, `download()` via MediaStore, `useGeneratedArl()`, `clearArl()`, stato `downloadingIds`/`downloadedIds`/`snack`.
 - `ui/Screens.kt` — `SettingsScreen`: ARL in uso + "Account in uso" (email/password/username copiabili) + Genera ARL con "Usa questo ARL".
 - `ui/Components.kt` — `TrackRow` con icona download dinamica (spinner/✓). `ui/Icons.kt` — icone vector custom (no material-icons).
@@ -55,8 +58,22 @@ Documentazione completa: `DOCUMENTAZIONE.md`.
 - Non usare `getExternalFilesDir` (non visibile fuori dall'app).
 - Snackbar conferma "Salvato in Music/Preezer: <nome>".
 
+## Android Auto / background (1.1.0)
+
+- Dipendenza `media3-session` stessa versione Media3; manifest: service esportato `MediaLibraryService`+`MediaBrowserService`, `foregroundServiceType=mediaPlayback`, permessi `FOREGROUND_SERVICE(_MEDIA_PLAYBACK)`, `POST_NOTIFICATIONS` (richiesta gentile in MainActivity), `WAKE_LOCK`; meta-data `com.google.android.gms.car.application` → `res/xml/automotive_app_desc.xml` (`<uses name="media"/>`).
+- MainActivity NON mette più in pausa in `onStop` (musica continua in background/auto). Pausa esplicita solo passando l'ascolto all'app Deezer ufficiale da UI.
+- App sideloadata: in Android Auto serve "Sorgenti sconosciute" nelle impostazioni sviluppatore dell'app Android Auto, altrimenti Preezer non compare.
+- ARL letto da SharedPreferences `preezer` anche dal servizio (via PlaybackEngine); mai in log. Senza ARL: niente Preferiti/Recenti in auto, liste pubbliche + anteprime.
+
 ## Note
 
 - Log debug `android.util.Log` ancora presenti (`Preezer`, `PreezerNet`, `PreezerDS`) — da rimuovere in produzione.
 - ARL = credenziale di sessione, trattarla come password.
 - ARL incollate manualmente non hanno email/password associata (note solo per quelle generate in-app).
+
+## Import YouTube Music / Shazam (1.3.0)
+
+- `data/AuthClients.kt`: `YtOAuth` device-code (client TV pubblico, youtube.com/o/oauth2, token in prefs `yt_access/yt_refresh/yt_expires`, refresh automatico); `ShazamAuth` link email (POST services/configuration/.../web/auth, customtoken -> Firebase signInWithCustomToken, sessione in prefs `shazam_*`, deep-link `preezer://shazam-login` + incolla link), fetch libreria best-effort Firestore/RTDB/discovery v4 con parsing generico.
+- `data/Imports.kt`: `YtMusicClient` Innertube WEB_REMIX (Bearer OAuth preferito, SAPISIDHASH da cookie come ripiego; senza accesso solo playlist da link), parser generici renderer, `ImportStore` liste+cache match in `preezer_imports`, parsing Shazam og:title/slug/testo.
+- UI tab "La tua musica" (`ui/LibraryScreen.kt`) con card accesso YT/Shazam, share intent SEND text/plain, browse auto `section:imported`/`imported:<id>`.
+- Verificato anonimo: device-code YouTube risponde (google.com/device); shazam.com/myshazam reindirizza ad /apps (libreria web chiusa), login privacy = email magic link + Firebase. Da verificare col suo account: token TV su Innertube WEB_REMIX, callback deep-link Shazam, schema libreria account.

@@ -13,8 +13,8 @@ android {
         applicationId = "it.michde.preezer"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 5
+        versionName = "1.3.1"
     }
 
     buildTypes {
@@ -59,6 +59,7 @@ dependencies {
 
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.media3.exoplayer)
+    implementation(libs.media3.session)
     implementation(libs.coil.compose)
     implementation(libs.ktor.client.core)
     implementation(libs.ktor.client.okhttp)

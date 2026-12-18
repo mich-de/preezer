@@ -16,6 +16,7 @@ Unofficial Deezer client for Android with a Deezer-inspired UI (dark theme, bran
 - **Streaming**: 30 s previews without login; full tracks with a valid ARL (stream URL resolution via `gw-light`, decrypted on the fly).
 - **Downloads**: tracks saved to MediaStore with progress and a downloaded indicator.
 - **ARL management**: paste an existing ARL or generate a disposable account in-app (Settings, outside the tab bar).
+- **Android Auto & background playback**: media session service with browse tree (Favorites, Recently played, Top tracks, chart playlists, Radios, Genres), voice search ("play … on Preezer"), playback resumption, notification/lock-screen controls. Music keeps playing when the app is backgrounded; phone and car share the same queue.
 
 ## Tech stack
 
@@ -23,7 +24,7 @@ Unofficial Deezer client for Android with a Deezer-inspired UI (dark theme, bran
 |---|---|
 | Language | Kotlin (JDK 17, AGP 9, compile/target SDK 36, minSdk 26) |
 | UI | Jetpack Compose (BOM), Material 3 |
-| Playback | Media3 / ExoPlayer |
+| Playback | Media3 / ExoPlayer + MediaLibrarySession (Android Auto) |
 | Network | Ktor client (OkHttp engine) + kotlinx.serialization |
 | Images | Coil |
 
@@ -41,6 +42,19 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 Unit tests: `./gradlew test`.
+
+## Android Auto
+
+Preezer is a media app for Android Auto: connect the phone and pick **Preezer** in the
+car's media sources. Browse Favorites / Recently played (need a valid ARL), Top tracks,
+chart playlists, Radios and Genres; tapping a track queues the whole list it came from.
+Voice: "play <song> on Preezer". Without an ARL, public lists still work and tracks
+play as 30 s previews.
+
+> **Sideloaded app**: Android Auto only shows apps installed from Google Play by
+> default. To see Preezer, enable unknown sources in the Android Auto app:
+> Android Auto settings → tap **Version** repeatedly to unlock developer settings →
+> ⋮ → **Developer settings** → enable **Unknown sources**. Then reconnect.
 
 ## ARL (authentication)
 
@@ -64,3 +78,9 @@ Docs (Italian): `DOCUMENTAZIONE.md` (Deezer protocol/API notes), `CLAUDE.md` (de
 ## Disclaimer
 
 This project talks to Deezer's public and private (gw-light) APIs for personal, non-commercial use. It is not affiliated with Deezer S.A.; music previews and metadata are provided by Deezer. Private API usage may break without notice, and account restrictions are possible — use at your own risk.
+
+## La tua musica (1.3.0)
+
+- **YouTube Music**: accesso Google con codice dispositivo (approvi il codice in Chrome su google.com/device; token solo in locale, rimovibile, refresh automatico) per importare playlist personali, brani piaciuti e cronologia via Innertube; oppure incolla il link di una playlist pubblica/non in elenco senza account. Il login in WebView è bloccato da Google e non è più usato.
+- **Shazam**: accesso con link via email (stesso flusso di shazam.com/privacy; sessione Firebase solo in locale, rimovibile) e lettura libreria account dove raggiungibile; in ripiego condividi un brano da Shazam verso Preezer, incolla link Shazam o righe `Artista - Titolo`, o importa un file di testo. Nessuna API/export ufficiale Shazam e libreria web chiusa: la lista locale è "I miei Shazam".
+- I brani vengono abbinati a Deezer (cache locale); i non trovati restano visibili come non abbinati. Liste importate anche in Android Auto ("La tua musica").

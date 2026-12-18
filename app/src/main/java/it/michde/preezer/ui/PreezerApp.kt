@@ -49,7 +49,7 @@ private data class Tab(val screen: Screen, val label: String, val icon: androidx
 private val tabs = listOf(
     Tab(Screen.Home, "Home", Icons.Home),
     Tab(Screen.Explore, "Esplora", Icons.Explore),
-    Tab(Screen.Favorites, "Preferiti", Icons.Heart),
+    Tab(Screen.Library, "La tua musica", Icons.Heart),
     Tab(Screen.Search, "Cerca", Icons.Search),
 )
 
@@ -157,6 +157,8 @@ private fun TopBar(vm: AppViewModel) {
         Screen.Settings -> "Impostazioni"
         Screen.Explore -> "Esplora"
         Screen.Favorites -> "Preferiti"
+        Screen.Library -> "La tua musica"
+        is Screen.ImportedDetail -> s.title
         is Screen.ArtistDetail -> s.name
         is Screen.AlbumDetail -> s.title
         is Screen.PlaylistDetail -> s.title

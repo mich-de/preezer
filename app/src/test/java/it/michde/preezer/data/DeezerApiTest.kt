@@ -1,6 +1,6 @@
 package it.michde.preezer.data
 
-import it.michde.preezer.player.PreviewPlayer
+import it.michde.preezer.player.PreviewExpiry
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -80,8 +80,8 @@ class DeezerApiTest {
     @Test
     fun previewExpiry() {
         val now = 1_792_344_000_000L
-        assertFalse(PreviewPlayer.isExpired("https://x/a.mp3?hdnea=exp=1792344633~acl=x", now))
-        assertTrue(PreviewPlayer.isExpired("https://x/a.mp3?hdnea=exp=1792344010~acl=x", now))
-        assertFalse(PreviewPlayer.isExpired("https://x/a.mp3", now))
+        assertFalse(PreviewExpiry.isExpired("https://x/a.mp3?hdnea=exp=1792344633~acl=x", now))
+        assertTrue(PreviewExpiry.isExpired("https://x/a.mp3?hdnea=exp=1792344010~acl=x", now))
+        assertFalse(PreviewExpiry.isExpired("https://x/a.mp3", now))
     }
 }

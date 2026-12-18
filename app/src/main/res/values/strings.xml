@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Preezer</string>
+    <string name="playback_channel_name">Riproduzione</string>
 </resources>

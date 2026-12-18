@@ -73,6 +73,8 @@ fun ScreenContent(screen: Screen, actions: Actions) {
         Screen.Settings -> SettingsScreen(actions)
         Screen.Explore -> ExploreScreen(actions)
         Screen.Favorites -> FavoritesScreen(actions)
+        Screen.Library -> LibraryScreen(actions)
+        is Screen.ImportedDetail -> ImportedDetailScreen(screen, actions)
         is Screen.ArtistDetail -> ArtistScreen(screen, actions)
         is Screen.AlbumDetail -> AlbumScreen(screen, actions)
         is Screen.PlaylistDetail -> PlaylistScreen(screen, actions)

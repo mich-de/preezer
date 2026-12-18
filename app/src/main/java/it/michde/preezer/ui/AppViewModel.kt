@@ -10,13 +10,24 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import it.michde.preezer.data.Album
 import it.michde.preezer.data.Artist
-import it.michde.preezer.data.DeezerApi
-import it.michde.preezer.data.DeezerClient
 import it.michde.preezer.data.GeneratedArl
+import it.michde.preezer.data.ImportParse
+import it.michde.preezer.data.ImportStore
+import it.michde.preezer.data.ImportedList
+import it.michde.preezer.data.ImportedSong
 import it.michde.preezer.data.Playlist
+import it.michde.preezer.data.ShazamAuth
+import it.michde.preezer.data.YtMusicClient
+import it.michde.preezer.data.YtOAuth
+import it.michde.preezer.data.fetchShazamSong
 import it.michde.preezer.data.Track
-import it.michde.preezer.player.PreviewPlayer
+import it.michde.preezer.player.PlaybackEngine
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -29,6 +40,8 @@ sealed interface Screen {
     data object Settings : Screen { override val key = "settings" }
     data object Explore : Screen { override val key = "explore" }
     data object Favorites : Screen { override val key = "favorites" }
+    data object Library : Screen { override val key = "library" }
+    data class ImportedDetail(val id: String, val title: String) : Screen { override val key = "imported/$id" }
     data class ArtistDetail(val id: Long, val name: String) : Screen { override val key = "artist/$id" }
     data class AlbumDetail(val id: Long, val title: String) : Screen { override val key = "album/$id" }
     data class PlaylistDetail(val id: Long, val title: String) : Screen { override val key = "playlist/$id" }
@@ -54,9 +67,12 @@ sealed interface Load<out T> {
 }
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
-    val api = DeezerApi()
-    val client = DeezerClient()
-    val player = PreviewPlayer(app, api, client, viewModelScope)
+    // Player, API e client gw-light sono quelli unici di processo (PlaybackEngine):
+    // gli stessi che usa il PlaybackService per Android Auto/notifica. Così ARL,
+    // coda e stato di riproduzione sono sempre coerenti tra telefono e auto.
+    val player = PlaybackEngine.get(app)
+    val api = player.api
+    val client = player.client
 
     private val prefs = app.getSharedPreferences("preezer", Context.MODE_PRIVATE)
 
@@ -100,7 +116,400 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearSnack() { snack = null }
 
+    // --- La tua musica: import YouTube Music / Shazam (solo locale) ---
+    private val importStore = ImportStore(app)
+    var importedLists by mutableStateOf(importStore.load())
+        private set
+    var ytConnected by mutableStateOf(
+        prefs.getString("yt_refresh", "").orEmpty().isNotBlank() ||
+            prefs.getString("yt_cookie", "").orEmpty().isNotBlank(),
+    )
+        private set
+    /** Codice dispositivo Google in attesa (YouTube Music o Shazam). Resta a
+     *  schermo fino ad approvazione/scadenza vera, anche aprendo Chrome. */
+    var ytDeviceCode by mutableStateOf<YtOAuth.DeviceCode?>(null)
+        private set
+    /** "yt" o "shazam": a chi serve il codice in corso. */
+    var googleCodePurpose by mutableStateOf("yt")
+        private set
+    var googleCodeSecondsLeft by mutableStateOf(0)
+        private set
+    var googleCodeExpired by mutableStateOf(false)
+        private set
+    var shazamConnected by mutableStateOf(prefs.getString("shazam_id_token", "").orEmpty().isNotBlank())
+        private set
+    var shazamEmail by mutableStateOf(prefs.getString("shazam_email", "").orEmpty())
+        private set
+    private var ytPollJob: Job? = null
+    var importing by mutableStateOf(false)
+        private set
+
+    private fun persistImports() { importStore.save(importedLists) }
+
+    private fun upsertLists(new: List<ImportedList>) {
+        val byId = importedLists.associateBy { it.id }.toMutableMap()
+        new.forEach { byId[it.id] = it }
+        importedLists = byId.values.sortedWith(
+            compareBy<ImportedList> { if (it.id == "shazam") 0 else 1 }.thenBy { it.title.lowercase() },
+        )
+        persistImports()
+    }
+
+    fun deleteImported(id: String) {
+        importedLists = importedLists.filter { it.id != id }
+        persistImports()
+    }
+
+    /** Abbina i brani a Deezer (cache locale, max 4 ricerche in parallelo). */
+    private suspend fun matchSongs(songs: List<ImportedSong>): List<ImportedSong> {
+        val cache = importStore.matchCache()
+        val sem = Semaphore(4)
+        val out = coroutineScope {
+            songs.map { song ->
+                async {
+                    if (song.deezerId != null) return@async song
+                    val key = ImportParse.matchKey(song)
+                    cache[key]?.let { return@async song.copy(deezerId = it.takeIf { id -> id > 0 }) }
+                    val found = sem.withPermit {
+                        runCatching {
+                            val q = listOf(song.artist, song.title).filter { it.isNotBlank() }
+                                .joinToString(" ")
+                            val results = api.searchTracks(q).filter { it.readable }
+                            val nt = ImportParse.normalize(song.title)
+                            val na = ImportParse.normalize(song.artist)
+                            results.maxByOrNull { t ->
+                                var score = 0
+                                val tt = ImportParse.normalize(t.displayTitle)
+                                val ta = ImportParse.normalize(t.artist?.name.orEmpty())
+                                if (tt == nt) score += 4 else if (tt.contains(nt) || nt.contains(tt)) score += 2
+                                if (na.isNotBlank() && (ta == na || ta.contains(na) || na.contains(ta))) score += 3
+                                score
+                            }?.takeIf { t ->
+                                val tt = ImportParse.normalize(t.displayTitle)
+                                tt == nt || tt.contains(nt) || nt.contains(tt)
+                            }
+                        }.getOrNull()
+                    }
+                    synchronized(cache) { cache[key] = found?.id ?: 0L }
+                    song.copy(deezerId = found?.id)
+                }
+            }.awaitAll()
+        }
+        importStore.saveMatchCache(cache)
+        return out
+    }
+
+    private fun importJob(block: suspend () -> String) {
+        if (importing) return
+        importing = true
+        viewModelScope.launch {
+            snack = runCatching { block() }
+                .getOrElse { it.message ?: "Importazione non riuscita" }
+            importing = false
+        }
+    }
+
+    /** Client YT Music: token OAuth (codice dispositivo) preferito, cookie come ripiego. */
+    private suspend fun ytClient(): YtMusicClient {
+        var access = prefs.getString("yt_access", "").orEmpty()
+        val refresh = prefs.getString("yt_refresh", "").orEmpty()
+        val expires = prefs.getLong("yt_expires", 0L)
+        if (refresh.isNotBlank() && (access.isBlank() || System.currentTimeMillis() > expires - 60_000)) {
+            val t = YtOAuth.refresh(refresh)
+            access = t.access
+            prefs.edit().putString("yt_access", t.access).putString("yt_refresh", t.refresh)
+                .putLong("yt_expires", t.expiresAtMs).apply()
+        }
+        return YtMusicClient(prefs.getString("yt_cookie", "").orEmpty(), access)
+    }
+
+    fun importYtLink(text: String) = importJob {
+        val id = ImportParse.youtubePlaylistId(text)
+            ?: throw IllegalArgumentException("Link playlist YouTube non riconosciuto")
+        val list = ytClient().playlist(id)
+        val matched = list.copy(songs = matchSongs(list.songs))
+        upsertLists(listOf(matched))
+        "Importata «${matched.title}»: ${matched.matched}/${matched.songs.size} brani abbinati"
+    }
+
+    fun startYtDeviceLogin() = startGoogleLogin("yt")
+
+    /** Shazam con Google: se ho già un token Google valido provo subito lo
+     *  scambio Firebase, altrimenti nuovo codice dispositivo. */
+    fun startShazamGoogleLogin() {
+        val access = prefs.getString("yt_access", "").orEmpty()
+        val idToken = prefs.getString("yt_id_token", "").orEmpty()
+        val fresh = System.currentTimeMillis() < prefs.getLong("yt_expires", 0L) - 60_000
+        if (access.isBlank() || !fresh) { startGoogleLogin("shazam"); return }
+        viewModelScope.launch {
+            runCatching { ShazamAuth.signInWithGoogle(access, idToken) }
+                .onSuccess { session ->
+                    saveShazamSession(session)
+                    snack = runCatching { syncShazamInternal() }
+                        .getOrElse { it.message ?: "Accesso Shazam riuscito" }
+                }
+                .onFailure { startGoogleLogin("shazam") }
+        }
+    }
+
+    /**
+     * Accesso Google con codice: polling per TUTTA la validità del codice
+     * (expires_in, ~30 min), countdown, slow_down rispettato, errori di rete
+     * transitori ignorati. Stato nel ViewModel + persistito: aprire Chrome o
+     * uscire dalla schermata non annulla niente, al rientro riprende.
+     */
+    private fun startGoogleLogin(purpose: String) {
+        if (ytPollJob?.isActive == true && !googleCodeExpired) {
+            googleCodePurpose = purpose
+            return
+        }
+        googleCodePurpose = purpose
+        googleCodeExpired = false
+        ytPollJob = viewModelScope.launch {
+            try {
+                val code = YtOAuth.requestCode()
+                val deadline = System.currentTimeMillis() + code.expiresInSec * 1000L
+                prefs.edit().putString("gpending_device", code.deviceCode)
+                    .putString("gpending_user", code.userCode)
+                    .putString("gpending_url", code.verificationUrl)
+                    .putString("gpending_purpose", purpose)
+                    .putInt("gpending_interval", code.intervalSec)
+                    .putLong("gpending_deadline", deadline).apply()
+                pollGoogleCode(code, deadline)
+            } catch (e: Exception) {
+                snack = e.message ?: "Accesso Google non riuscito"
+            }
+        }
+    }
+
+    /** Riprende un codice in attesa dopo riavvio app/processo ucciso da Chrome. */
+    private fun resumeGoogleLogin() {
+        val device = prefs.getString("gpending_device", "").orEmpty()
+        val deadline = prefs.getLong("gpending_deadline", 0L)
+        if (device.isBlank() || deadline <= System.currentTimeMillis()) return
+        googleCodePurpose = prefs.getString("gpending_purpose", "yt").orEmpty()
+        val code = YtOAuth.DeviceCode(
+            device, prefs.getString("gpending_user", "").orEmpty(),
+            prefs.getString("gpending_url", "https://www.google.com/device").orEmpty(),
+            prefs.getInt("gpending_interval", 5),
+            ((deadline - System.currentTimeMillis()) / 1000).toInt(),
+        )
+        ytPollJob = viewModelScope.launch { pollGoogleCode(code, deadline) }
+    }
+
+    private suspend fun pollGoogleCode(code: YtOAuth.DeviceCode, deadline: Long) {
+        ytDeviceCode = code
+        googleCodeExpired = false
+        var intervalSec = code.intervalSec.coerceAtLeast(5)
+        var nextPoll = System.currentTimeMillis() + intervalSec * 1000L
+        try {
+            while (System.currentTimeMillis() < deadline) {
+                googleCodeSecondsLeft =
+                    ((deadline - System.currentTimeMillis()) / 1000).toInt().coerceAtLeast(0)
+                if (System.currentTimeMillis() >= nextPoll) {
+                    nextPoll = System.currentTimeMillis() + intervalSec * 1000L
+                    val poll = try {
+                        YtOAuth.pollOnce(code.deviceCode)
+                    } catch (e: Exception) {
+                        val m = e.message.orEmpty()
+                        if ("negato" in m || "scaduto" in m) throw e
+                        null // rete transitoria: continuo fino a scadenza vera
+                    }
+                    when (poll) {
+                        is YtOAuth.Poll.Done -> { onGoogleTokens(poll.tokens); return }
+                        is YtOAuth.Poll.Pending -> if (poll.slowDown) intervalSec += 5
+                        null -> Unit
+                    }
+                }
+                delay(1000)
+            }
+            googleCodeSecondsLeft = 0
+            googleCodeExpired = true
+            clearPendingGoogle()
+            snack = "Codice scaduto: tocca «Nuovo codice» e riprova con calma"
+        } catch (e: Exception) {
+            clearPendingGoogle()
+            ytDeviceCode = null
+            snack = e.message ?: "Accesso Google non riuscito"
+        }
+    }
+
+    private fun clearPendingGoogle() {
+        prefs.edit().remove("gpending_device").remove("gpending_user")
+            .remove("gpending_url").remove("gpending_purpose")
+            .remove("gpending_interval").remove("gpending_deadline").apply()
+    }
+
+    private suspend fun onGoogleTokens(tokens: YtOAuth.Tokens) {
+        clearPendingGoogle()
+        ytDeviceCode = null
+        googleCodeExpired = false
+        prefs.edit().putString("yt_access", tokens.access)
+            .putString("yt_refresh", tokens.refresh)
+            .putString("yt_id_token", tokens.idToken)
+            .putLong("yt_expires", tokens.expiresAtMs).apply()
+        ytConnected = true
+        if (googleCodePurpose == "shazam") {
+            snack = runCatching {
+                saveShazamSession(ShazamAuth.signInWithGoogle(tokens.access, tokens.idToken))
+                syncShazamInternal()
+            }.getOrElse { it.message ?: "Accesso Shazam non riuscito" }
+        } else {
+            snack = "Accesso YouTube Music riuscito, sincronizzo le playlist…"
+            syncYt()
+        }
+    }
+
+    fun cancelYtDeviceLogin() {
+        ytPollJob?.cancel()
+        clearPendingGoogle()
+        ytDeviceCode = null
+        googleCodeExpired = false
+    }
+
+    fun clearYt() {
+        cancelYtDeviceLogin()
+        prefs.edit().remove("yt_cookie").remove("yt_access").remove("yt_refresh")
+            .remove("yt_expires").apply()
+        ytConnected = false
+        snack = "Accesso YouTube Music rimosso (le liste importate restano)"
+    }
+
+    // --- Shazam: accesso con link via email ---
+    fun sendShazamEmailLink(email: String) = importJob {
+        val clean = email.trim()
+        if (!clean.contains("@")) throw IllegalArgumentException("Inserisci l'email del tuo account Shazam")
+        val deepLink = ShazamAuth.sendEmailLink(clean)
+        prefs.edit().putString("shazam_email", clean).apply()
+        shazamEmail = clean
+        if (deepLink) {
+            "Email inviata a $clean: apri il link di Shazam, dovrebbe riportarti qui"
+        } else {
+            "Email inviata a $clean: copia il link ricevuto e incollalo qui sotto"
+        }
+    }
+
+    fun completeShazamLogin(text: String) = importJob {
+        val session = ShazamAuth.completeFromLink(text, shazamEmail)
+        saveShazamSession(session)
+        "Accesso Shazam riuscito, leggo la tua libreria…".also { syncShazamInternal() }
+    }
+
+    private fun saveShazamSession(session: ShazamAuth.Session) {
+        prefs.edit().putString("shazam_id_token", session.idToken)
+            .putString("shazam_refresh", session.refreshToken)
+            .putString("shazam_uid", session.uid)
+            .putString("shazam_email", session.email).apply()
+        shazamConnected = true
+        if (session.email.isNotBlank()) shazamEmail = session.email
+    }
+
+    fun clearShazam() {
+        prefs.edit().remove("shazam_id_token").remove("shazam_refresh").remove("shazam_uid").apply()
+        shazamConnected = false
+        snack = "Accesso Shazam rimosso (i brani importati restano)"
+    }
+
+    fun syncShazam() = importJob { syncShazamInternal() }
+
+    private suspend fun syncShazamInternal(): String {
+        val session = ShazamAuth.Session(
+            prefs.getString("shazam_id_token", "").orEmpty(),
+            prefs.getString("shazam_refresh", "").orEmpty(),
+            prefs.getString("shazam_uid", "").orEmpty(),
+            shazamEmail,
+        )
+        if (session.idToken.isBlank()) throw IllegalStateException("Prima accedi a Shazam")
+        val (fresh, songs) = ShazamAuth.fetchLibrary(session)
+        saveShazamSession(fresh)
+        val existing = importedLists.firstOrNull { it.id == "shazam" }
+        val merged = ((existing?.songs ?: emptyList()) + songs)
+            .distinctBy { ImportParse.matchKey(it) }
+        val matched = matchSongs(merged)
+        upsertLists(listOf(ImportedList("shazam", "I miei Shazam", "shazam", matched)))
+        return "Shazam: ${matched.count { it.deezerId != null }}/${matched.size} brani abbinati"
+    }
+
+    fun syncYt() = importJob {
+        if (!ytConnected) throw IllegalStateException("Prima accedi a YouTube Music")
+        val client = ytClient()
+        val lists = mutableListOf<ImportedList>()
+        val errors = mutableListOf<String>()
+        runCatching { client.likedSongs() }.onSuccess { lists += it }
+            .onFailure { errors += "piaciuti" }
+        runCatching { client.history() }.onSuccess { lists += it }
+            .onFailure { errors += "cronologia" }
+        val refs = runCatching { client.libraryPlaylists() }.getOrDefault(emptyList())
+        for (ref in refs.take(15)) {
+            if (ref.id == "LM") continue
+            runCatching { client.playlist(ref.id) }
+                .onSuccess { lists += it.copy(title = ref.title.ifBlank { it.title }) }
+                .onFailure { errors += ref.title }
+        }
+        if (lists.isEmpty()) {
+            throw IllegalStateException(
+                "Nessuna lista letta da YouTube Music: accesso scaduto o bloccato, rifai l'accesso",
+            )
+        }
+        val matched = lists.map { it.copy(songs = matchSongs(it.songs)) }
+        upsertLists(matched)
+        val total = matched.sumOf { it.songs.size }
+        val ok = matched.sumOf { it.matched }
+        "YouTube Music: ${matched.size} liste, $ok/$total brani abbinati" +
+            if (errors.isEmpty()) "" else " (non lette: ${errors.distinct().joinToString()})"
+    }
+
+    fun importShazamText(text: String) = importJob {
+        val songs = mutableListOf<ImportedSong>()
+        for (url in ImportParse.urls(text)) {
+            when {
+                ImportParse.isShazamUrl(url) -> fetchShazamSong(url)?.let { songs += it }
+                ImportParse.youtubePlaylistId(url) != null -> {
+                    val list = ytClient().playlist(ImportParse.youtubePlaylistId(url)!!)
+                    val matched = list.copy(songs = matchSongs(list.songs))
+                    upsertLists(listOf(matched))
+                    return@importJob "Importata «${matched.title}»: ${matched.matched}/${matched.songs.size} abbinati"
+                }
+            }
+        }
+        songs += ImportParse.textLines(text)
+        val unique = songs.distinctBy { ImportParse.matchKey(it) }
+        if (unique.isEmpty()) {
+            throw IllegalArgumentException(
+                "Niente da importare: incolla un link Shazam o righe «Artista - Titolo»",
+            )
+        }
+        val existing = importedLists.firstOrNull { it.id == "shazam" }
+        val merged = ((existing?.songs ?: emptyList()) + unique)
+            .distinctBy { ImportParse.matchKey(it) }
+        val matched = matchSongs(merged)
+        upsertLists(listOf(ImportedList("shazam", "I miei Shazam", "shazam", matched)))
+        "Shazam: ${matched.count { it.deezerId != null }}/${matched.size} brani abbinati"
+    }
+
+    fun importFileText(text: String) = importJob {
+        val songs = ImportParse.textLines(text)
+        if (songs.isEmpty()) {
+            throw IllegalArgumentException("File non riconosciuto: servono righe «Artista - Titolo»")
+        }
+        val matched = matchSongs(songs)
+        val list = ImportedList(
+            "file:${System.currentTimeMillis()}", "Importati da file", "file", matched,
+        )
+        upsertLists(listOf(list))
+        "File importato: ${list.matched}/${list.songs.size} brani abbinati"
+    }
+
+    /** Testo condiviso da altre app (Shazam/YouTube) verso Preezer. */
+    fun handleSharedText(text: String) {
+        if (text.isBlank()) return
+        selectTab(Screen.Library)
+        if (ShazamAuth.extractCustomToken(text) != null) completeShazamLogin(text)
+        else importShazamText(text)
+    }
+
     init {
+        resumeGoogleLogin()
         if (arl.isNotEmpty()) {
             client.setArl(arl)
             viewModelScope.launch {
@@ -295,9 +704,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    override fun onCleared() {
-        player.release()
-    }
+    // Niente release in onCleared: il player appartiene al processo/servizio e deve
+    // continuare a suonare in background e in auto anche senza UI.
 }
 
 fun Throwable.userMessage(): String = when (this) {
