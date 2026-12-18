@@ -85,3 +85,8 @@ Documentazione completa: `DOCUMENTAZIONE.md`.
 - `SettingsScreen`: "Backup e ripristino" con `CreateDocument("application/json")` (salva anche su Google Drive/Gmail) e `OpenDocument` per importare.
 - Auto Backup: `AndroidManifest` con `fullBackupContent`/`dataExtractionRules` che includono solo `preezer_imports.xml` e `preezer_user.xml`; `preezer.xml` (ARL, password, token) escluso dal backup cloud.
 - `PlaybackService.onStartCommand`: fallback a 2,5 s che promuove il servizio in foreground (usa la notifica Media3 esistente o una minimale) per evitare `ForegroundServiceDidNotStartInTimeException` se il buffering supera i 5 s.
+
+## Player a schermo intero (1.6.1)
+
+- `PreezerApp`: `PlayerScreen` è overlay fuori dallo `Scaffold` (copre barra inferiore e navigazione); sfondo opaco (base `background` + gradiente) e `WindowInsets.safeDrawing`.
+- Copertina in `Box(Modifier.weight(1f))` quadrata adattiva: si riduce se lo spazio verticale è poco, così i controlli non si schiacciano; testi con colore esplicito `onSurface`, icone trasporto e azioni ingrandite.

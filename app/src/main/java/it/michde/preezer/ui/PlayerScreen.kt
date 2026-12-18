@@ -7,13 +7,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -62,21 +65,23 @@ fun PlayerScreen(vm: AppViewModel, onCollapse: () -> Unit, onOpen: (DeezerLink, 
     Column(
         Modifier
             .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
             .background(
                 Brush.verticalGradient(
                     listOf(
                         MaterialTheme.colorScheme.primary.copy(alpha = 0.34f),
-                        MaterialTheme.colorScheme.background,
-                        MaterialTheme.colorScheme.background,
+                        Color.Transparent,
+                        Color.Transparent,
                     ),
                 ),
             )
+            .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(horizontal = 24.dp, vertical = 12.dp),
     ) {
         // Riga in alto: riduci + etichetta "Brano" e album.
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             IconButton(onClick = onCollapse) {
-                Icon(Icons.ChevronDown, contentDescription = "Riduci")
+                Icon(Icons.ChevronDown, contentDescription = "Riduci", modifier = Modifier.size(28.dp))
             }
             Column(
                 Modifier.weight(1f).padding(horizontal = 8.dp),
@@ -98,14 +103,19 @@ fun PlayerScreen(vm: AppViewModel, onCollapse: () -> Unit, onOpen: (DeezerLink, 
             Spacer(Modifier.size(48.dp)) // bilancia l'IconButton a sinistra
         }
 
-        Spacer(Modifier.height(16.dp))
-        Artwork(
-            track.album?.coverXl ?: track.album?.coverMedium,
-            Modifier.widthIn(max = 360.dp).fillMaxWidth().aspectRatio(1f).align(Alignment.CenterHorizontally),
-            RoundedCornerShape(16.dp),
-        )
+        // Copertina quadrata: si adatta allo spazio verticale rimasto, così i controlli non si schiacciano.
+        Box(
+            Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Artwork(
+                track.album?.coverXl ?: track.album?.coverMedium,
+                Modifier.widthIn(max = 360.dp).aspectRatio(1f),
+                RoundedCornerShape(16.dp),
+            )
+        }
 
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(8.dp))
         // Cuore, download e apertura in Deezer: cerchi outline.
         Row(
             Modifier.fillMaxWidth(),
@@ -113,7 +123,7 @@ fun PlayerScreen(vm: AppViewModel, onCollapse: () -> Unit, onOpen: (DeezerLink, 
             verticalAlignment = Alignment.CenterVertically,
         ) {
             OutlineCircle {
-                IconButton(onClick = { vm.toggleFavorite(track) }) {
+                IconButton(onClick = { vm.toggleFavorite(track) }, modifier = Modifier.size(56.dp)) {
                     val favorite = track.id in vm.favoriteIds
                     Icon(
                         Icons.Heart,
@@ -123,12 +133,13 @@ fun PlayerScreen(vm: AppViewModel, onCollapse: () -> Unit, onOpen: (DeezerLink, 
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
+                        modifier = Modifier.size(28.dp),
                     )
                 }
             }
-            Spacer(Modifier.size(16.dp))
+            Spacer(Modifier.size(12.dp))
             OutlineCircle {
-                IconButton(onClick = { vm.download(track) }) {
+                IconButton(onClick = { vm.download(track) }, modifier = Modifier.size(56.dp)) {
                     Icon(
                         Icons.Download,
                         contentDescription = "Scarica",
@@ -137,16 +148,18 @@ fun PlayerScreen(vm: AppViewModel, onCollapse: () -> Unit, onOpen: (DeezerLink, 
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
+                        modifier = Modifier.size(28.dp),
                     )
                 }
             }
-            Spacer(Modifier.size(16.dp))
+            Spacer(Modifier.size(12.dp))
             OutlineCircle {
-                IconButton(onClick = { onOpen(DeezerLink.Track, track.id) }) {
+                IconButton(onClick = { onOpen(DeezerLink.Track, track.id) }, modifier = Modifier.size(56.dp)) {
                     Icon(
                         Icons.OpenExternal,
                         contentDescription = "Apri in Deezer",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(28.dp),
                     )
                 }
             }
@@ -191,6 +204,7 @@ fun PlayerScreen(vm: AppViewModel, onCollapse: () -> Unit, onOpen: (DeezerLink, 
             track.displayTitle,
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.ExtraBold,
+            color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -208,11 +222,11 @@ fun PlayerScreen(vm: AppViewModel, onCollapse: () -> Unit, onOpen: (DeezerLink, 
 
         // Trasporto: ripeti, precedente, play grande, successivo, shuffle.
         Row(
-            Modifier.fillMaxWidth().padding(top = 16.dp),
+            Modifier.fillMaxWidth().padding(top = 12.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = { vm.player.repeatOne = !vm.player.repeatOne }) {
+            IconButton(onClick = { vm.player.repeatOne = !vm.player.repeatOne }, modifier = Modifier.size(52.dp)) {
                 Icon(
                     Icons.Repeat,
                     contentDescription = "Ripeti",
@@ -221,14 +235,15 @@ fun PlayerScreen(vm: AppViewModel, onCollapse: () -> Unit, onOpen: (DeezerLink, 
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
+                    modifier = Modifier.size(28.dp),
                 )
             }
-            IconButton(onClick = { vm.player.previous() }) {
+            IconButton(onClick = { vm.player.previous() }, modifier = Modifier.size(56.dp)) {
                 Icon(
                     Icons.Previous,
                     contentDescription = "Precedente",
                     tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(32.dp),
+                    modifier = Modifier.size(36.dp),
                 )
             }
             Surface(
@@ -242,27 +257,27 @@ fun PlayerScreen(vm: AppViewModel, onCollapse: () -> Unit, onOpen: (DeezerLink, 
                         CircularProgressIndicator(
                             color = Color.White,
                             strokeWidth = 3.dp,
-                            modifier = Modifier.size(28.dp),
+                            modifier = Modifier.size(32.dp),
                         )
                     } else {
                         Icon(
                             if (vm.player.isPlaying) Icons.Pause else Icons.Play,
                             contentDescription = "Riproduci o metti in pausa",
                             tint = Color.White,
-                            modifier = Modifier.size(36.dp),
+                            modifier = Modifier.size(40.dp),
                         )
                     }
                 }
             }
-            IconButton(onClick = { vm.player.next() }) {
+            IconButton(onClick = { vm.player.next() }, modifier = Modifier.size(56.dp)) {
                 Icon(
                     Icons.Next,
                     contentDescription = "Successivo",
                     tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(32.dp),
+                    modifier = Modifier.size(36.dp),
                 )
             }
-            IconButton(onClick = { vm.player.shuffle = !vm.player.shuffle }) {
+            IconButton(onClick = { vm.player.shuffle = !vm.player.shuffle }, modifier = Modifier.size(52.dp)) {
                 Icon(
                     Icons.Shuffle,
                     contentDescription = "Casuale",
@@ -271,11 +286,12 @@ fun PlayerScreen(vm: AppViewModel, onCollapse: () -> Unit, onOpen: (DeezerLink, 
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
+                    modifier = Modifier.size(28.dp),
                 )
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(8.dp))
         Text(
             if (vm.player.isFullTrack) "Brano completo" else "Anteprima 30 s",
             style = MaterialTheme.typography.bodySmall,

@@ -91,53 +91,19 @@ fun PreezerApp(vm: AppViewModel) {
         }
     }
 
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackState) },
-        bottomBar = {
-            if (!wide) {
-                NavigationBar(containerColor = MaterialTheme.colorScheme.background) {
-                    tabs.forEach { tab ->
-                        NavigationBarItem(
-                            selected = vm.rootTab == tab.screen,
-                            onClick = { vm.selectTab(tab.screen) },
-                            icon = { Icon(tab.icon, contentDescription = null) },
-                            label = { Text(tab.label) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = MaterialTheme.colorScheme.primary,
-                                selectedTextColor = MaterialTheme.colorScheme.primary,
-                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
-                            ),
-                        )
-                    }
-                }
-            }
-        },
-    ) { padding ->
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
-                            MaterialTheme.colorScheme.background,
-                        ),
-                    ),
-                )
-                .padding(padding),
-        ) {
-            Row(Modifier.fillMaxSize()) {
-                if (wide) {
-                    NavigationRail(windowInsets = WindowInsets(0), containerColor = MaterialTheme.colorScheme.background) {
+    Box(Modifier.fillMaxSize()) {
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackState) },
+            bottomBar = {
+                if (!wide) {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.background) {
                         tabs.forEach { tab ->
-                            NavigationRailItem(
+                            NavigationBarItem(
                                 selected = vm.rootTab == tab.screen,
                                 onClick = { vm.selectTab(tab.screen) },
                                 icon = { Icon(tab.icon, contentDescription = null) },
                                 label = { Text(tab.label) },
-                                colors = NavigationRailItemDefaults.colors(
+                                colors = NavigationBarItemDefaults.colors(
                                     selectedIconColor = MaterialTheme.colorScheme.primary,
                                     selectedTextColor = MaterialTheme.colorScheme.primary,
                                     unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -148,27 +114,63 @@ fun PreezerApp(vm: AppViewModel) {
                         }
                     }
                 }
-                Column(Modifier.weight(1f).fillMaxSize()) {
-                    TopBar(vm)
-                    UpdateBanner(vm)
-                    Box(Modifier.weight(1f).fillMaxWidth()) {
-                        val screen = vm.current
-                        states.SaveableStateProvider(screen.key) { ScreenContent(screen, actions) }
+            },
+        ) { padding ->
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+                                MaterialTheme.colorScheme.background,
+                            ),
+                        ),
+                    )
+                    .padding(padding),
+            ) {
+                Row(Modifier.fillMaxSize()) {
+                    if (wide) {
+                        NavigationRail(windowInsets = WindowInsets(0), containerColor = MaterialTheme.colorScheme.background) {
+                            tabs.forEach { tab ->
+                                NavigationRailItem(
+                                    selected = vm.rootTab == tab.screen,
+                                    onClick = { vm.selectTab(tab.screen) },
+                                    icon = { Icon(tab.icon, contentDescription = null) },
+                                    label = { Text(tab.label) },
+                                    colors = NavigationRailItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+                                    ),
+                                )
+                            }
+                        }
                     }
-                    MiniPlayer(vm, actions, onExpand = { playerOpen = true })
+                    Column(Modifier.weight(1f).fillMaxSize()) {
+                        TopBar(vm)
+                        UpdateBanner(vm)
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            val screen = vm.current
+                            states.SaveableStateProvider(screen.key) { ScreenContent(screen, actions) }
+                        }
+                        MiniPlayer(vm, actions, onExpand = { playerOpen = true })
+                    }
                 }
             }
-            if (playerOpen && vm.player.current != null) {
-                PlayerScreen(
-                    vm = vm,
-                    onCollapse = { playerOpen = false },
-                    onOpen = { type, id ->
-                        playerOpen = false
-                        vm.player.pause()
-                        openInDeezer(context, type, id)
-                    },
-                )
-            }
+        }
+        if (playerOpen && vm.player.current != null) {
+            PlayerScreen(
+                vm = vm,
+                onCollapse = { playerOpen = false },
+                onOpen = { type, id ->
+                    playerOpen = false
+                    vm.player.pause()
+                    openInDeezer(context, type, id)
+                },
+            )
         }
     }
 
