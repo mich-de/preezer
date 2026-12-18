@@ -216,7 +216,7 @@ private fun HomeScreen(a: Actions) {
                 }
             }
             item { SectionTitle("Top brani") }
-            trackItems(chart.tracks.data, a.vm, a.openTrack, limit = 10)
+            trackItems(chart.tracks.data, a.vm, a.openTrack, limit = 10, onArtist = { a.artist(it) })
             item { SectionTitle("Playlist") }
             item {
                 Shelf("", chart.playlists.data, { it.id }) {
@@ -300,7 +300,7 @@ private fun SearchResultsView(r: SearchResults, kind: SearchKind, a: Actions) {
     }
     if (kind == SearchKind.Tracks) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 8.dp)) {
-            trackItems(r.tracks, a.vm, a.openTrack)
+            trackItems(r.tracks, a.vm, a.openTrack, onArtist = { a.artist(it) })
         }
         return
     }
@@ -352,8 +352,16 @@ private fun ArtistScreen(s: Screen.ArtistDetail, a: Actions) {
                     circle = true,
                 )
             }
+            if (p.top.isNotEmpty()) item {
+                MixBanner(
+                    title = "This Is ${p.artist.name}",
+                    subtitle = "Il meglio dell'artista, in ordine casuale",
+                    colors = MixViolet,
+                    onClick = { a.vm.player.playMix(p.top) },
+                )
+            }
             if (p.top.isNotEmpty()) item { SectionTitle("Brani più ascoltati") }
-            trackItems(p.top, a.vm, a.openTrack)
+            trackItems(p.top, a.vm, a.openTrack, onArtist = { a.artist(it) })
             item {
                 Shelf("Discografia", p.albums, { it.id }) {
                     MediaCard(it.title, it.releaseDate?.take(4), it.coverMedium, { a.album(it) })
@@ -390,7 +398,7 @@ private fun AlbumScreen(s: Screen.AlbumDetail, a: Actions) {
                     },
                 )
             }
-            trackItems(tracks, a.vm, a.openTrack, showArt = false)
+            trackItems(tracks, a.vm, a.openTrack, showArt = false, onArtist = { a.artist(it) })
             item { Attribution() }
         }
     }
@@ -421,7 +429,7 @@ private fun PlaylistScreen(s: Screen.PlaylistDetail, a: Actions) {
                     onMix = { a.vm.player.playMix(tracks) }.takeIf { tracks.isNotEmpty() },
                 )
             }
-            trackItems(tracks, a.vm, a.openTrack)
+            trackItems(tracks, a.vm, a.openTrack, onArtist = { a.artist(it) })
             item { Attribution() }
         }
     }
@@ -447,7 +455,7 @@ private fun GenreScreen(s: Screen.GenreDetail, a: Actions) {
                 ) { a.vm.player.playMix(chart) }
             }
             if (chart.isNotEmpty()) item { SectionTitle("Top brani") }
-            trackItems(chart, a.vm, a.openTrack, limit = 10)
+            trackItems(chart, a.vm, a.openTrack, limit = 10, onArtist = { a.artist(it) })
             item {
                 Shelf("Radio", radios, { it.id }) {
                     MediaCard(it.title, null, it.pictureMedium, { a.vm.open(Screen.RadioDetail(it.id, it.title)) })
@@ -477,7 +485,7 @@ private fun RadioScreen(s: Screen.RadioDetail, a: Actions) {
                     onMix = { a.vm.player.playMix(tracks) }.takeIf { tracks.isNotEmpty() },
                 )
             }
-            trackItems(tracks, a.vm, a.openTrack)
+            trackItems(tracks, a.vm, a.openTrack, onArtist = { a.artist(it) })
             item { Attribution() }
         }
     }

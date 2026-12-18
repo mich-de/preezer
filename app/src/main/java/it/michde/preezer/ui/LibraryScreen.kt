@@ -330,7 +330,7 @@ fun ImportedDetailScreen(screen: Screen.ImportedDetail, actions: Actions) {
                     }
                 }
             }
-            trackItems(ordered, vm, actions.openTrack)
+            trackItems(ordered, vm, actions.openTrack, onArtist = { actions.artist(it) })
             val unmatched = list.songs.filter { it.deezerId == null }
             if (unmatched.isNotEmpty()) {
                 item { SectionTitle("Non trovati su Deezer") }

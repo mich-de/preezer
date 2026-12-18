@@ -53,7 +53,7 @@ fun FavoritesScreen(actions: Actions) {
                     onMix = { actions.vm.player.playMix(tracks) },
                 )
             }
-            trackItems(tracks, actions.vm, actions.openTrack)
+            trackItems(tracks, actions.vm, actions.openTrack, onArtist = { actions.artist(it) })
             item { Attribution() }
         }
     }

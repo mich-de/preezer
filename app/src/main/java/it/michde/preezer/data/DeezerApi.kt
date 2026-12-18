@@ -105,7 +105,7 @@ class DeezerApi(
     suspend fun searchPlaylists(q: String) = page("search/playlist?q=${enc(q)}&limit=50", Playlist.serializer())
 
     suspend fun artist(id: Long) = get("artist/$id", Artist.serializer())
-    suspend fun artistTop(id: Long) = page("artist/$id/top?limit=20", Track.serializer())
+    suspend fun artistTop(id: Long) = page("artist/$id/top?limit=50", Track.serializer())
     suspend fun artistAlbums(id: Long) = page("artist/$id/albums?limit=100", Album.serializer())
     suspend fun artistRelated(id: Long) = page("artist/$id/related?limit=20", Artist.serializer())
 

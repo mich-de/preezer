@@ -55,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import it.michde.preezer.data.Artist
 import it.michde.preezer.data.Track
 import kotlinx.coroutines.CancellationException
 import java.text.NumberFormat
@@ -380,6 +381,7 @@ fun LazyListScope.trackItems(
     onOpen: (Track) -> Unit,
     showArt: Boolean = true,
     limit: Int = tracks.size,
+    onArtist: ((Artist) -> Unit)? = null,
 ) {
     itemsIndexed(tracks.take(limit), key = { i, t -> "track-${t.id}-$i" }) { i, track ->
         val current = vm.player.current
@@ -395,6 +397,7 @@ fun LazyListScope.trackItems(
             isDownloaded = track.id in vm.downloadedIds,
             isFavorite = track.id in vm.favoriteIds,
             onToggleFavorite = { vm.toggleFavorite(track) },
+            onArtist = onArtist,
         )
     }
 }
@@ -412,6 +415,7 @@ fun TrackRow(
     isDownloaded: Boolean = false,
     isFavorite: Boolean = false,
     onToggleFavorite: (() -> Unit)? = null,
+    onArtist: ((Artist) -> Unit)? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -450,13 +454,30 @@ fun TrackRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                listOfNotNull(if (track.explicit) "E" else null, track.artist?.name).joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            val artist = track.artist
+            val artistLine = listOfNotNull(if (track.explicit) "E" else null, artist?.name).joinToString(" · ")
+            if (artist != null && onArtist != null) {
+                Text(
+                    artistLine,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable { onArtist(artist) }
+                        .padding(vertical = 2.dp),
+                )
+            } else {
+                Text(
+                    artistLine,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         if (onToggleFavorite != null) {
             IconButton(onClick = onToggleFavorite) {

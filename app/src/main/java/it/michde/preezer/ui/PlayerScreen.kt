@@ -2,6 +2,7 @@ package it.michde.preezer.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,17 +38,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import it.michde.preezer.data.Artist
 import kotlinx.coroutines.delay
 
 /** Player a schermo intero stile Deezer: copertina grande, seek, trasporto, shuffle e ripeti. */
 @Composable
-fun PlayerScreen(vm: AppViewModel, onCollapse: () -> Unit, onOpen: (DeezerLink, Long) -> Unit) {
+fun PlayerScreen(
+    vm: AppViewModel,
+    onCollapse: () -> Unit,
+    onOpen: (DeezerLink, Long) -> Unit,
+    onArtist: (Artist) -> Unit,
+) {
     val track = vm.player.current ?: return
     var pos by remember { mutableLongStateOf(vm.player.positionMs()) }
     var dragging by remember { mutableStateOf(false) }
@@ -210,15 +218,33 @@ fun PlayerScreen(vm: AppViewModel, onCollapse: () -> Unit, onOpen: (DeezerLink, 
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth(),
         )
-        Text(
-            listOfNotNull(track.artist?.name, track.album?.title).joinToString(" - "),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        val artist = track.artist
+        if (artist != null) {
+            Text(
+                artist.name,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(4.dp))
+                    .clickable { onArtist(artist) }
+                    .padding(vertical = 2.dp),
+            )
+        } else {
+            Text(
+                track.album?.title.orEmpty(),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
 
         // Trasporto: ripeti, precedente, play grande, successivo, shuffle.
         Row(

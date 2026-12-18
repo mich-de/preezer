@@ -2,6 +2,7 @@ package it.michde.preezer.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -43,6 +44,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -169,6 +171,10 @@ fun PreezerApp(vm: AppViewModel) {
                     playerOpen = false
                     vm.player.pause()
                     openInDeezer(context, type, id)
+                },
+                onArtist = { artist ->
+                    playerOpen = false
+                    vm.open(Screen.ArtistDetail(artist.id, artist.name))
                 },
             )
         }
@@ -342,13 +348,28 @@ private fun MiniPlayer(vm: AppViewModel, actions: Actions, onExpand: () -> Unit)
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    track.artist?.name.orEmpty(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.85f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                val artist = track.artist
+                if (artist != null) {
+                    Text(
+                        artist.name,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .clickable { vm.open(Screen.ArtistDetail(artist.id, artist.name)) }
+                            .padding(vertical = 2.dp),
+                    )
+                } else {
+                    Text(
+                        track.artist?.name.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             IconButton(onClick = { vm.toggleFavorite(track) }) {
                 Icon(

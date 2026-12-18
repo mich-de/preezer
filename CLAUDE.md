@@ -90,3 +90,9 @@ Documentazione completa: `DOCUMENTAZIONE.md`.
 
 - `PreezerApp`: `PlayerScreen` è overlay fuori dallo `Scaffold` (copre barra inferiore e navigazione); sfondo opaco (base `background` + gradiente) e `WindowInsets.safeDrawing`.
 - Copertina in `Box(Modifier.weight(1f))` quadrata adattiva: si riduce se lo spazio verticale è poco, così i controlli non si schiacciano; testi con colore esplicito `onSurface`, icone trasporto e azioni ingrandite.
+
+## Artisti e "This Is" (1.7.0)
+
+- `TrackRow`/`trackItems` accettano `onArtist`: il nome artista (in viola) apre `Screen.ArtistDetail`; collegato in Home, Esplora, Cerca, Preferiti, Liste importate, Album, Playlist, Radio, Genere e artista.
+- Il nome artista è cliccabile anche nel player a schermo intero (`PlayerScreen.onArtist`, chiude il player e apre l'artista) e nel mini player.
+- `ArtistScreen` mostra banner `This Is <artista>` (mix casuale dei top brani) sopra "Brani più ascoltati"; `DeezerApi.artistTop` limite 50.

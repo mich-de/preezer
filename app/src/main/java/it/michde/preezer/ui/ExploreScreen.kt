@@ -169,7 +169,7 @@ fun ExploreScreen(actions: Actions) {
                 }
             }
             item { SectionTitle("Top brani") }
-            trackItems(d.chart.tracks.data, actions.vm, actions.openTrack, limit = 10)
+            trackItems(d.chart.tracks.data, actions.vm, actions.openTrack, limit = 10, onArtist = { actions.artist(it) })
             item { Attribution() }
         }
     }
