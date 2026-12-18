@@ -97,6 +97,11 @@ class ResolvingDataSource(
                 return it
             }
             val resolved = runBlocking { resolveFresh(trackId) }
+            if (cache.size > MAX_CACHE) {
+                val now = System.currentTimeMillis()
+                cache.entries.removeAll { it.value.expiresAtMs <= now }
+                if (cache.size > MAX_CACHE) cache.clear()
+            }
             cache[trackId] = resolved
             onResolved(trackId, resolved.full)
             return resolved
@@ -135,6 +140,7 @@ class ResolvingDataSource(
 
         private companion object {
             const val FULL_TTL_MS = 4 * 60_000L
+            const val MAX_CACHE = 256
         }
     }
 }

@@ -2,6 +2,8 @@ package it.michde.preezer.player
 
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -54,13 +56,17 @@ class PlaybackEngine private constructor(context: Context) {
     /** Ultimo esito di risoluzione per brano (completo vs anteprima). */
     private val resolvedFull = ConcurrentHashMap<Long, Boolean>()
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     private val dataSourceFactory = ResolvingDataSource.Factory(
         api = api,
         client = client,
         trackLookup = { registry[it] },
         onResolved = { trackId, full ->
+            // Callback dal thread di loading di ExoPlayer: lo stato Compose va aggiornato sul main.
+            if (resolvedFull.size > MAX_CACHE) resolvedFull.clear()
             resolvedFull[trackId] = full
-            if (current?.id == trackId) isFullTrack = full
+            mainHandler.post { if (current?.id == trackId) isFullTrack = full }
         },
     )
 
@@ -246,6 +252,7 @@ class PlaybackEngine private constructor(context: Context) {
 
     /** Registra brani noti (browse/search) per resolver e ricostruzione coda. */
     fun registerTracks(tracks: List<Track>) {
+        if (registry.size > MAX_CACHE) registry.clear()
         tracks.forEach { registry[it.id] = it }
     }
 
@@ -351,6 +358,7 @@ class PlaybackEngine private constructor(context: Context) {
 
     companion object {
         private val json = Json { ignoreUnknownKeys = true }
+        private const val MAX_CACHE = 3000
         private const val KEY_QUEUE = "queue"
         private const val KEY_INDEX = "index"
         private const val KEY_POSITION = "position_ms"

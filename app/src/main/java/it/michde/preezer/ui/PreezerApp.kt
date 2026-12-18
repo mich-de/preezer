@@ -10,6 +10,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -24,8 +28,10 @@ import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,8 +43,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -127,6 +136,7 @@ fun PreezerApp(vm: AppViewModel) {
                 }
                 Column(Modifier.weight(1f).fillMaxSize()) {
                     TopBar(vm)
+                    UpdateBanner(vm)
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         val screen = vm.current
                         states.SaveableStateProvider(screen.key) { ScreenContent(screen, actions) }
@@ -147,6 +157,92 @@ fun PreezerApp(vm: AppViewModel) {
             }
         }
     }
+
+    vm.crashLog?.let { log -> CrashDialog(log, onDismiss = { vm.dismissCrashLog() }) }
+}
+
+/** Banner aggiornamento disponibile: scarica l'APK e apre l'installazione di sistema. */
+@Composable
+private fun UpdateBanner(vm: AppViewModel) {
+    val update = (vm.updateStatus as? UpdateStatus.Available)?.update ?: return
+    if (vm.updateBannerDismissed) return
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Update,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(24.dp),
+                )
+                Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                    Text(
+                        "Aggiornamento ${update.version} disponibile",
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        if (vm.downloadedApkPath != null) "Scaricato: pronto da installare" else "Versione installata: ${vm.versionName}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (!vm.updateDownloading) {
+                    Button(
+                        onClick = {
+                            if (vm.downloadedApkPath != null) vm.installUpdate() else vm.downloadUpdate()
+                        },
+                    ) { Text(if (vm.downloadedApkPath != null) "Installa" else "Scarica") }
+                }
+                IconButton(onClick = { vm.dismissUpdateBanner() }) {
+                    Icon(Icons.Close, contentDescription = "Chiudi")
+                }
+            }
+            if (vm.updateDownloading) {
+                LinearProgressIndicator(
+                    progress = { vm.updateProgress / 100f },
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                )
+            }
+            vm.updateError?.let { message ->
+                Text(
+                    message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+        }
+    }
+}
+
+/** Dettagli dell'ultimo crash non gestito, con possibilità di copiarli. */
+@Composable
+private fun CrashDialog(log: String, onDismiss: () -> Unit) {
+    val clipboard = LocalClipboardManager.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Preezer si era chiusa in modo imprevisto") },
+        text = {
+            Column {
+                Text("Dettagli tecnici dell'ultimo errore:", style = MaterialTheme.typography.bodySmall)
+                Text(
+                    log,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    modifier = Modifier.padding(top = 8.dp).verticalScroll(rememberScrollState()),
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Chiudi") } },
+        dismissButton = {
+            TextButton(onClick = { clipboard.setText(AnnotatedString(log)) }) { Text("Copia dettagli") }
+        },
+    )
 }
 
 @Composable

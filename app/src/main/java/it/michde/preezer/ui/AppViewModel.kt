@@ -10,6 +10,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import it.michde.preezer.data.Album
 import it.michde.preezer.data.Artist
+import it.michde.preezer.data.CrashLog
 import it.michde.preezer.data.GeneratedArl
 import it.michde.preezer.data.ImportParse
 import it.michde.preezer.data.ImportStore
@@ -21,7 +22,13 @@ import it.michde.preezer.data.YtMusicClient
 import it.michde.preezer.data.YtOAuth
 import it.michde.preezer.data.fetchShazamSong
 import it.michde.preezer.data.Track
+import it.michde.preezer.data.UpdateChecker
+import it.michde.preezer.data.UpdateChecker.AvailableUpdate
+import it.michde.preezer.data.UpdateInstaller
 import it.michde.preezer.player.PlaybackEngine
+import androidx.core.content.pm.PackageInfoCompat
+import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -30,6 +37,16 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Stato del controllo aggiornamenti in-app. */
+sealed interface UpdateStatus {
+    data object Idle : UpdateStatus
+    data object Checking : UpdateStatus
+    data class Available(val update: AvailableUpdate) : UpdateStatus
+    data object UpToDate : UpdateStatus
+    data class Failed(val message: String) : UpdateStatus
+}
 
 /** Destinazioni dell'app. `key` identifica lo stato salvato (scroll) di ogni schermata. */
 sealed interface Screen {
@@ -75,6 +92,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val client = player.client
 
     private val prefs = app.getSharedPreferences("preezer", Context.MODE_PRIVATE)
+
+    /** Versione installata, letta dal package manager. */
+    val versionName: String = runCatching {
+        app.packageManager.getPackageInfo(app.packageName, 0).versionName.orEmpty()
+    }.getOrDefault("")
+
+    /** Dettagli dell'ultimo crash non gestito, mostrati una volta alla riapertura. */
+    var crashLog by mutableStateOf(CrashLog.read(app))
+        private set
+
+    fun dismissCrashLog() {
+        CrashLog.clear(getApplication())
+        crashLog = null
+    }
+
+    // --- Aggiornamenti in-app (GitHub Releases) ---
+    var updateToken by mutableStateOf(prefs.getString("update_token", "").orEmpty())
+        private set
+    var updateStatus by mutableStateOf<UpdateStatus>(UpdateStatus.Idle)
+        private set
+    var updateDownloading by mutableStateOf(false)
+        private set
+    var updateProgress by mutableStateOf(0)
+        private set
+    var downloadedApkPath by mutableStateOf<String?>(null)
+        private set
+    var updateError by mutableStateOf<String?>(null)
+        private set
+    var updateBannerDismissed by mutableStateOf(false)
+        private set
 
     var arl by mutableStateOf(prefs.getString("arl", "").orEmpty())
         private set
@@ -508,8 +555,121 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         else importShazamText(text)
     }
 
+    /** Salva il token GitHub per leggere le release del repo privato. */
+    fun saveUpdateToken(value: String) {
+        updateToken = value.trim()
+        prefs.edit().putString("update_token", updateToken).apply()
+        updateStatus = UpdateStatus.Idle
+        updateError = null
+    }
+
+    /**
+     * Controlla se esiste una release più recente.
+     * Con [userInitiated] false gli errori restano silenziosi (nessuna snackbar).
+     */
+    fun checkForUpdate(userInitiated: Boolean = true) {
+        if (updateStatus is UpdateStatus.Checking || updateDownloading) return
+        updateStatus = UpdateStatus.Checking
+        updateError = null
+        if (userInitiated) updateBannerDismissed = false
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { UpdateChecker.fetchLatest(versionName, updateToken, "Preezer/$versionName") }
+            }
+            result.onSuccess { update ->
+                if (update != null) {
+                    val cached = File(File(getApplication<Application>().cacheDir, "updates"), UpdateChecker.apkFileName(update.version))
+                    downloadedApkPath = cached.takeIf { it.exists() && it.length() > 10_000 }?.absolutePath
+                    updateProgress = if (downloadedApkPath != null) 100 else 0
+                    updateStatus = UpdateStatus.Available(update)
+                } else {
+                    downloadedApkPath = null
+                    updateStatus = UpdateStatus.UpToDate
+                    if (userInitiated) snack = "Preezer è aggiornato ($versionName)"
+                }
+            }.onFailure { e ->
+                val message = e.message ?: "Controllo aggiornamenti non riuscito"
+                updateStatus = UpdateStatus.Failed(message)
+                if (userInitiated) snack = message
+            }
+        }
+    }
+
+    /** Nasconde il banner di aggiornamento fino al prossimo controllo manuale. */
+    fun dismissUpdateBanner() {
+        updateBannerDismissed = true
+    }
+
+    /** Scarica l'APK dell'aggiornamento disponibile nella cache dell'app. */
+    fun downloadUpdate() {
+        val update = (updateStatus as? UpdateStatus.Available)?.update ?: return
+        if (updateDownloading) return
+        updateDownloading = true
+        updateProgress = 0
+        updateError = null
+        viewModelScope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    UpdateChecker.downloadApk(
+                        getApplication(),
+                        update,
+                        updateToken,
+                        "Preezer/$versionName",
+                    ) { percent -> updateProgress = percent }
+                }
+            }
+            updateDownloading = false
+            result.onSuccess { file ->
+                downloadedApkPath = file.absolutePath
+                updateProgress = 100
+                snack = "Aggiornamento ${update.version} scaricato: pronto da installare"
+            }.onFailure { e ->
+                updateError = e.message ?: "Download aggiornamento non riuscito"
+                snack = "Download non riuscito: ${e.message}"
+            }
+        }
+    }
+
+    /** Verifica l'APK scaricato e apre il package installer di sistema. */
+    fun installUpdate() {
+        val path = downloadedApkPath
+        if (path == null) {
+            updateError = "Scarica prima l'aggiornamento"
+            return
+        }
+        val app = getApplication<Application>()
+        val file = File(path)
+        if (!file.exists()) {
+            downloadedApkPath = null
+            updateError = "File aggiornamento mancante: riscarica"
+            return
+        }
+        val currentCode = runCatching {
+            PackageInfoCompat.getLongVersionCode(app.packageManager.getPackageInfo(app.packageName, 0))
+        }.getOrDefault(0L)
+        val problem = UpdateInstaller.verifyApk(app, file, currentCode)
+        if (problem != null) {
+            updateError = problem
+            return
+        }
+        if (!UpdateInstaller.canInstall(app)) {
+            updateError = "Consenti l'installazione di app sconosciute a Preezer, poi tocca Installa di nuovo"
+            UpdateInstaller.openInstallPermissionSettings(app)
+            return
+        }
+        updateError = null
+        UpdateInstaller.install(app, file).onFailure { e ->
+            updateError = e.message ?: "Installazione non avviata"
+        }
+    }
+
+    private fun autoCheckUpdate() {
+        if (updateToken.isNotBlank()) checkForUpdate(userInitiated = false)
+    }
+
     init {
         resumeGoogleLogin()
+        autoCheckUpdate()
         if (arl.isNotEmpty()) {
             client.setArl(arl)
             viewModelScope.launch {
@@ -599,10 +759,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         downloadingIds = downloadingIds + track.id
         snack = "Download di ${track.displayTitle}…"
         viewModelScope.launch {
-            val result = client.downloadTrackBytes(track)
+            val bytesResult = client.downloadTrackBytes(track)
+            // Scrittura su MediaStore fuori dal main thread: evita ANR con file grandi.
+            val result = bytesResult.mapCatching { bytes ->
+                withContext(Dispatchers.IO) { saveToMusic(track, bytes) }
+            }
             downloadingIds = downloadingIds - track.id
             downloads = if (result.isSuccess) {
-                val name = saveToMusic(track, result.getOrThrow())
+                val name = result.getOrThrow()
                 downloadedIds = downloadedIds + track.id
                 snack = "Salvato in Music/Preezer: $name"
                 downloads + name

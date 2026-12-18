@@ -29,7 +29,9 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -527,6 +529,100 @@ private fun SettingsScreen(a: Actions) {
                 }
             }
         }
+        item { Spacer(Modifier.height(24.dp)) }
+        item {
+            var tokenDraft by remember { mutableStateOf(a.vm.updateToken) }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Aggiornamenti", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Versione installata: ${a.vm.versionName}",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = tokenDraft,
+                    onValueChange = { tokenDraft = it },
+                    label = { Text("Token GitHub (repo privato)") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { a.vm.saveUpdateToken(tokenDraft) },
+                        enabled = tokenDraft.trim() != a.vm.updateToken,
+                    ) { Text("Salva token") }
+                    OutlinedButton(
+                        onClick = { a.vm.checkForUpdate(true) },
+                        enabled = a.vm.updateStatus !is UpdateStatus.Checking && !a.vm.updateDownloading,
+                    ) {
+                        if (a.vm.updateStatus is UpdateStatus.Checking) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(if (a.vm.updateStatus is UpdateStatus.Checking) "Controllo..." else "Controlla aggiornamenti")
+                    }
+                }
+                Text(
+                    "Il token serve solo se il repository GitHub è privato. Resta salvato solo su questo dispositivo.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                when (val st = a.vm.updateStatus) {
+                    UpdateStatus.Idle -> Unit
+                    UpdateStatus.Checking -> Text(
+                        "Controllo in corso…",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    UpdateStatus.UpToDate -> Text(
+                        "Nessun aggiornamento disponibile",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    is UpdateStatus.Failed -> Text(st.message, color = MaterialTheme.colorScheme.error)
+                    is UpdateStatus.Available -> {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp)
+                                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text("Versione ${st.update.version} disponibile", style = MaterialTheme.typography.titleSmall)
+                            if (st.update.notes.isNotBlank()) {
+                                Text(
+                                    st.update.notes,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (a.vm.updateDownloading) {
+                                LinearProgressIndicator(
+                                    progress = { a.vm.updateProgress / 100f },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Text("Download… ${a.vm.updateProgress}%", style = MaterialTheme.typography.bodySmall)
+                            } else {
+                                Button(
+                                    onClick = {
+                                        if (a.vm.downloadedApkPath != null) a.vm.installUpdate() else a.vm.downloadUpdate()
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(if (a.vm.downloadedApkPath != null) "Installa aggiornamento" else "Scarica aggiornamento")
+                                }
+                            }
+                            a.vm.updateError?.let { msg ->
+                                Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        item { Spacer(Modifier.height(24.dp)) }
     }
 }
 

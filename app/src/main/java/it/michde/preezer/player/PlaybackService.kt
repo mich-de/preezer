@@ -145,7 +145,10 @@ class PlaybackService : MediaLibraryService() {
             .filter { it.readable }
             .take(MAX_TRACKS)
         engine.registerTracks(tracks)
-        if (tracks.isNotEmpty() && context != MediaIds.CTX_QUEUE) listCache[context] = tracks
+        if (tracks.isNotEmpty() && context != MediaIds.CTX_QUEUE) {
+            if (listCache.size > MAX_LIST_CACHE) listCache.clear()
+            listCache[context] = tracks
+        }
         return tracks
     }
 
@@ -470,6 +473,7 @@ class PlaybackService : MediaLibraryService() {
         /** Liste in auto corte e sicure da scorrere guidando. */
         const val MAX_TRACKS = 50
         const val MAX_CONTAINERS = 30
+        const val MAX_LIST_CACHE = 64
 
         /** Preferiti/recenti: ogni id è una richiesta API, cap prudente. */
         const val MAX_LIBRARY_IDS = 30

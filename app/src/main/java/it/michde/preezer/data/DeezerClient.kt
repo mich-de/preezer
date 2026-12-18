@@ -14,6 +14,8 @@ import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -51,6 +53,9 @@ class DeezerClient {
     @Volatile var lastError: String? = null
         private set
 
+    /** Serializza i login: ExoPlayer e UI possono chiamare resolveStream in parallelo. */
+    private val loginMutex = Mutex()
+
     fun setArl(value: String) {
         arl = value.trim()
         loggedIn = false
@@ -60,10 +65,10 @@ class DeezerClient {
     }
 
     /** Login: valida l'ARL e raccoglie api_token + license_token. Idempotente. */
-    suspend fun login(force: Boolean = false): Boolean {
-        if (loggedIn && !force) return true
-        if (arl.isEmpty()) return false
-        return runCatching {
+    suspend fun login(force: Boolean = false): Boolean = loginMutex.withLock {
+        if (loggedIn && !force) return@withLock true
+        if (arl.isEmpty()) return@withLock false
+        return@withLock runCatching {
             val url = "$GW_URL?method=deezer.getUserData&input=3&api_version=1.0&api_token="
             val response = client.post(url) {
                 header("Cookie", "arl=$arl")
