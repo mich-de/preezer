@@ -17,7 +17,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun FavoritesScreen(actions: Actions) {
     Loader("favorites", load = {
-        val ids = actions.vm.client.favoriteTrackIds()
+        val ids = actions.vm.favoriteIds.toList()
         if (ids.isEmpty()) {
             emptyList()
         } else {

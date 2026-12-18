@@ -77,3 +77,11 @@ Documentazione completa: `DOCUMENTAZIONE.md`.
 - `data/Imports.kt`: `YtMusicClient` Innertube WEB_REMIX (Bearer OAuth preferito, SAPISIDHASH da cookie come ripiego; senza accesso solo playlist da link), parser generici renderer, `ImportStore` liste+cache match in `preezer_imports`, parsing Shazam og:title/slug/testo.
 - UI tab "La tua musica" (`ui/LibraryScreen.kt`) con card accesso YT/Shazam, share intent SEND text/plain, browse auto `section:imported`/`imported:<id>`.
 - Verificato anonimo: device-code YouTube risponde (google.com/device); shazam.com/myshazam reindirizza ad /apps (libreria web chiusa), login privacy = email magic link + Firebase. Da verificare col suo account: token TV su Innertube WEB_REMIX, callback deep-link Shazam, schema libreria account.
+
+## Backup e persistenza (1.6.0)
+
+- `data/UserData.kt`: `PreezerBackup` (schema 1: preferiti, cronologia, liste importate; nessuna credenziale), `BackupCodec` (JSON pretty, validazione schema/id, nome file `preezer-backup-YYYY-MM-DD.json`), `LocalUserStore` (SharedPreferences `preezer_user`: cache preferiti e cronologia).
+- `AppViewModel`: `favoriteIds`/`recentPlayedIds` partono dalla cache locale; `refreshLibrary()` unisce server + locale e riaggiunge all'account i preferiti locali mancanti; `clearArl()` non cancella più preferiti/cronologia; `restoreBackup(text)` fonde backup e, se loggato, sincronizza i preferiti; `FavoritesScreen`, Home e `PlaybackService` leggono la cache locale unita al server.
+- `SettingsScreen`: "Backup e ripristino" con `CreateDocument("application/json")` (salva anche su Google Drive/Gmail) e `OpenDocument` per importare.
+- Auto Backup: `AndroidManifest` con `fullBackupContent`/`dataExtractionRules` che includono solo `preezer_imports.xml` e `preezer_user.xml`; `preezer.xml` (ARL, password, token) escluso dal backup cloud.
+- `PlaybackService.onStartCommand`: fallback a 2,5 s che promuove il servizio in foreground (usa la notifica Media3 esistente o una minimale) per evitare `ForegroundServiceDidNotStartInTimeException` se il buffering supera i 5 s.

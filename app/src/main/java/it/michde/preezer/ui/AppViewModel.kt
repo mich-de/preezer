@@ -10,13 +10,16 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import it.michde.preezer.data.Album
 import it.michde.preezer.data.Artist
+import it.michde.preezer.data.BackupCodec
 import it.michde.preezer.data.CrashLog
 import it.michde.preezer.data.GeneratedArl
 import it.michde.preezer.data.ImportParse
 import it.michde.preezer.data.ImportStore
 import it.michde.preezer.data.ImportedList
 import it.michde.preezer.data.ImportedSong
+import it.michde.preezer.data.LocalUserStore
 import it.michde.preezer.data.Playlist
+import it.michde.preezer.data.PreezerBackup
 import it.michde.preezer.data.ShazamAuth
 import it.michde.preezer.data.YtMusicClient
 import it.michde.preezer.data.YtOAuth
@@ -92,6 +95,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val client = player.client
 
     private val prefs = app.getSharedPreferences("preezer", Context.MODE_PRIVATE)
+    private val userStore = LocalUserStore(app)
 
     /** Versione installata, letta dal package manager. */
     val versionName: String = runCatching {
@@ -149,12 +153,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var downloadedIds by mutableStateOf<Set<Long>>(emptySet())
         private set
 
-    /** ID dei brani preferiti (cuore), sincronizzati con l'account Deezer via ARL. */
-    var favoriteIds by mutableStateOf<Set<Long>>(emptySet())
+    /** ID dei brani preferiti (cuore): cache locale + sincronizzazione con l'account Deezer via ARL. */
+    var favoriteIds by mutableStateOf(userStore.favorites())
         private set
 
-    /** ID degli ultimi brani ascoltati (cronologia gw-light), per "Ascoltati di recente". */
-    var recentPlayedIds by mutableStateOf<List<Long>>(emptyList())
+    /** ID degli ultimi brani ascoltati (cronologia locale + gw-light), per "Ascoltati di recente". */
+    var recentPlayedIds by mutableStateOf(userStore.recent())
         private set
 
     /** Messaggio breve da mostrare in snackbar. */
@@ -679,11 +683,37 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Carica preferiti e cronologia (in background, errori silenziosi: la UI degrada a lista vuota). */
+    /**
+     * Carica preferiti e cronologia dall'account e li unisce alla cache locale.
+     * Se l'account (o l'ARL) è nuovo, i preferiti locali mancanti vengono riaggiunti
+     * all'account in background: cambiare ARL non fa perdere i cuori.
+     */
     private fun refreshLibrary() {
         viewModelScope.launch {
-            favoriteIds = runCatching { client.favoriteTrackIds().toSet() }.getOrDefault(emptySet())
-            recentPlayedIds = runCatching { client.recentTrackIds() }.getOrDefault(emptyList())
+            val serverFavorites = runCatching { client.favoriteTrackIds().toSet() }
+            serverFavorites.onSuccess { server ->
+                val local = userStore.favorites()
+                val merged = server + local
+                favoriteIds = merged
+                userStore.saveFavorites(merged)
+                val missing = local - server
+                if (missing.isNotEmpty()) {
+                    val sem = Semaphore(4)
+                    coroutineScope {
+                        missing.map { id ->
+                            async {
+                                sem.withPermit { runCatching { client.favoriteSongAdd(id) } }
+                            }
+                        }.awaitAll()
+                    }
+                }
+            }
+            val serverRecent = runCatching { client.recentTrackIds() }
+            serverRecent.onSuccess { server ->
+                val merged = (server + userStore.recent()).distinct().take(50)
+                recentPlayedIds = merged
+                userStore.saveRecent(merged)
+            }
         }
     }
 
@@ -691,15 +721,50 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleFavorite(track: Track) {
         val was = track.id in favoriteIds
         favoriteIds = if (was) favoriteIds - track.id else favoriteIds + track.id
+        userStore.saveFavorites(favoriteIds)
         viewModelScope.launch {
             val result = runCatching {
                 if (was) client.favoriteSongRemove(track.id) else client.favoriteSongAdd(track.id)
             }
             result.onFailure {
                 favoriteIds = if (was) favoriteIds + track.id else favoriteIds - track.id
+                userStore.saveFavorites(favoriteIds)
                 snack = "Preferiti non aggiornati: ${it.message}"
             }
         }
+    }
+
+    /** JSON del backup portatile: preferiti, cronologia e liste importate (senza credenziali). */
+    fun backupJson(): String = BackupCodec.encode(
+        PreezerBackup(
+            exportedAt = System.currentTimeMillis(),
+            favorites = favoriteIds.sorted(),
+            recent = recentPlayedIds,
+            importedLists = importedLists,
+        ),
+    )
+
+    fun backupFileName(): String = BackupCodec.fileName(System.currentTimeMillis())
+
+    fun showMessage(message: String) {
+        snack = message
+    }
+
+    /** Ripristina preferiti, cronologia e liste importate da un backup JSON. */
+    fun restoreBackup(text: String) {
+        val backup = runCatching { BackupCodec.decode(text) }.getOrElse {
+            snack = "Backup non valido: ${it.message ?: "formato sconosciuto"}"
+            return
+        }
+        val mergedFavorites = favoriteIds + backup.favorites
+        favoriteIds = mergedFavorites
+        userStore.saveFavorites(mergedFavorites)
+        val mergedRecent = (backup.recent + recentPlayedIds).distinct().take(50)
+        recentPlayedIds = mergedRecent
+        userStore.saveRecent(mergedRecent)
+        if (backup.importedLists.isNotEmpty()) upsertLists(backup.importedLists)
+        snack = "Backup ripristinato: ${mergedFavorites.size} preferiti, ${importedLists.size} liste"
+        if (loginState is Load.Ready) refreshLibrary()
     }
 
     fun saveArl(value: String) {
@@ -748,8 +813,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().remove("arl").remove("arl_email").remove("arl_password").remove("arl_username").apply()
         client.setArl("")
         loginState = Load.Idle
-        favoriteIds = emptySet()
-        recentPlayedIds = emptyList()
+        // Preferiti e cronologia restano in cache locale: un nuovo ARL non li cancella.
     }
 
     /** Scarica il brano completo (MP3 decrittato con ID3) nella cartella Preezer/Download. */

@@ -1,8 +1,16 @@
 package it.michde.preezer.player
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -19,6 +27,7 @@ import com.google.common.util.concurrent.SettableFuture
 import it.michde.preezer.MainActivity
 import it.michde.preezer.R
 import it.michde.preezer.data.ImportStore
+import it.michde.preezer.data.LocalUserStore
 import it.michde.preezer.data.Track
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
@@ -44,9 +53,71 @@ class PlaybackService : MediaLibraryService() {
     private lateinit var engine: PlaybackEngine
     private var session: MediaLibrarySession? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var foregroundFallbackPending = false
 
     /** Liste brani già caricate per contesto: toccare un brano ricostruisce la coda. */
     private val listCache = ConcurrentHashMap<String, List<Track>>()
+
+    /**
+     * Se Media3 non ha ancora promosso il servizio a foreground (es. rete lenta in
+     * buffering), Android 12+ uccide il processo dopo 5 s. Dopo 2,5 s promuoviamo
+     * noi il servizio: con la notifica media se c'è già, altrimenti con una minimale.
+     */
+    private val foregroundFallback = Runnable {
+        foregroundFallbackPending = false
+        runCatching {
+            val manager = getSystemService(NotificationManager::class.java)
+            val existing = manager.activeNotifications
+                ?.firstOrNull { it.id == NOTIFICATION_ID }
+                ?.notification
+            val notification = existing ?: fallbackNotification()
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+            )
+        }.onFailure {
+            android.util.Log.e("Preezer", "foreground fallback fallito: ${it.message}")
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!foregroundFallbackPending) {
+            foregroundFallbackPending = true
+            mainHandler.postDelayed(foregroundFallback, 2_500L)
+        }
+        return super.onStartCommand(intent, flags, startId)
+    }
+
+    private fun fallbackNotification(): android.app.Notification {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = getSystemService(NotificationManager::class.java)
+            if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+                val channel = NotificationChannel(
+                    CHANNEL_ID,
+                    getString(R.string.playback_channel_name),
+                    NotificationManager.IMPORTANCE_LOW,
+                ).apply { setShowBadge(false) }
+                manager.createNotificationChannel(channel)
+            }
+        }
+        val openApp = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_preezer)
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText("Riproduzione in corso")
+            .setContentIntent(openApp)
+            .setOngoing(true)
+            .setSilent(true)
+            .build()
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -81,6 +152,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(foregroundFallback)
         engine.persist()
         session?.release()
         session = null
@@ -111,16 +183,26 @@ class PlaybackService : MediaLibraryService() {
         listCache[context]?.let { return it }
         val tracks = runCatching {
             when {
-                context == MediaIds.CTX_FAVORITES ->
-                    if (!hasArl()) emptyList()
-                    else engine.api.tracksByIds(
-                        engine.client.favoriteTrackIds().take(MAX_LIBRARY_IDS),
-                    )
-                context == MediaIds.CTX_RECENT ->
-                    if (!hasArl()) emptyList()
-                    else engine.api.tracksByIds(
-                        engine.client.recentTrackIds().take(MAX_LIBRARY_IDS),
-                    )
+                context == MediaIds.CTX_FAVORITES -> {
+                    val local = LocalUserStore(this@PlaybackService).favorites()
+                    val server = if (hasArl()) {
+                        runCatching { engine.client.favoriteTrackIds() }.getOrDefault(emptyList())
+                    } else {
+                        emptyList()
+                    }
+                    val ids = (server + local).distinct().take(MAX_LIBRARY_IDS)
+                    if (ids.isEmpty()) emptyList() else engine.api.tracksByIds(ids)
+                }
+                context == MediaIds.CTX_RECENT -> {
+                    val local = LocalUserStore(this@PlaybackService).recent()
+                    val server = if (hasArl()) {
+                        runCatching { engine.client.recentTrackIds() }.getOrDefault(emptyList())
+                    } else {
+                        emptyList()
+                    }
+                    val ids = (local + server).distinct().take(MAX_LIBRARY_IDS)
+                    if (ids.isEmpty()) emptyList() else engine.api.tracksByIds(ids)
+                }
                 context == MediaIds.CTX_CHART -> engine.api.chart().tracks.data
                 context == MediaIds.CTX_QUEUE -> engine.queue
                 MediaIds.contextId(context, "playlist") != null ->

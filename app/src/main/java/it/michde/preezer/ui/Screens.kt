@@ -1,5 +1,7 @@
 package it.michde.preezer.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -43,10 +45,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
@@ -61,9 +65,11 @@ import it.michde.preezer.data.Genre
 import it.michde.preezer.data.Playlist
 import it.michde.preezer.data.Radio
 import it.michde.preezer.data.Track
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Azioni comuni passate alle schermate. */
 class Actions(val vm: AppViewModel, val openDeezer: (DeezerLink, Long) -> Unit) {
@@ -122,7 +128,8 @@ private fun HomeScreen(a: Actions) {
             }
             val recent = async {
                 runCatching {
-                    val ids = a.vm.client.recentTrackIds().take(30)
+                    val local = a.vm.recentPlayedIds
+                    val ids = (local.ifEmpty { a.vm.client.recentTrackIds() }).take(30)
                     if (ids.isEmpty()) emptyList() else api.tracksByIds(ids)
                 }.getOrDefault(emptyList())
             }
@@ -479,9 +486,43 @@ private fun RadioScreen(s: Screen.RadioDetail, a: Actions) {
 @Composable
 private fun SettingsScreen(a: Actions) {
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var generating by remember { mutableStateOf(false) }
     var generatedArl by remember { mutableStateOf<GeneratedArl?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var pendingBackup by remember { mutableStateOf("") }
+    val exportBackup = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            val text = pendingBackup
+            scope.launch {
+                val error = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(text) }
+                            ?: error("File non scrivibile")
+                    }.exceptionOrNull()?.message
+                }
+                a.vm.showMessage(if (error == null) "Backup esportato" else "Errore export: $error")
+            }
+        }
+    }
+    val importBackup = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val text = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    }.getOrNull()
+                }
+                if (text == null) a.vm.showMessage("Impossibile leggere il file scelto")
+                else a.vm.restoreBackup(text)
+            }
+        }
+    }
 
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), state = rememberLazyListState()) {
         item { Text("Impostazioni", style = MaterialTheme.typography.headlineMedium) }
@@ -593,6 +634,33 @@ private fun SettingsScreen(a: Actions) {
                         onClick = { a.vm.useGeneratedArl(generatedArl!!) },
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("Usa questo ARL") }
+                }
+            }
+        }
+        item { Spacer(Modifier.height(24.dp)) }
+        item { Text("Backup e ripristino", style = MaterialTheme.typography.titleMedium) }
+        item {
+            Text(
+                "Salva preferiti, cronologia e liste importate in un file JSON. Nel file picker scegli " +
+                    "Google Drive per tenerlo nel tuo account Gmail. Non include ARL, password o token.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+        item {
+            Row(
+                Modifier.padding(vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = {
+                        pendingBackup = a.vm.backupJson()
+                        exportBackup.launch(a.vm.backupFileName())
+                    },
+                ) { Text("Esporta backup") }
+                OutlinedButton(onClick = { importBackup.launch(arrayOf("*/*")) }) {
+                    Text("Importa backup")
                 }
             }
         }

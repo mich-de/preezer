@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Backup automatico Google: solo liste importate e cache preferiti/cronologia. Niente ARL o token. -->
+<full-backup-content>
+    <include domain="sharedpref" path="preezer_imports.xml" />
+    <include domain="sharedpref" path="preezer_user.xml" />
+</full-backup-content>
