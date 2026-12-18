@@ -102,3 +102,10 @@ Documentazione completa: `DOCUMENTAZIONE.md`.
 - `PlayerScreen`: giradischi Picture-Disc con copertina su tutta la superficie circolare del disco, micro-solchi, riflesso anisotropico fisso, rotazione inerziale in play/pausa e braccetto metallico animato (tocco sullo snodo = Play/Pausa); swipe orizzontale sul disco cambia brano con effetto scratch, doppio tocco mette/toglie il cuore, swipe giù e Predictive Back chiudono il player.
 - `PreezerApp` + `AndroidManifest`: swipe su/sinistra/destra sul `MiniPlayer`; `HorizontalPager` tra le 4 schede principali; `PredictiveBackHandler` (`enableOnBackInvokedCallback=true`) e swipe da bordo sinistro con anteprima live della schermata precedente.
 - `Components` / `PlaybackEngine` / `AppViewModel`: swipe sulle righe `TrackRow` (destra = `enqueueNext` subito dopo il brano in corso, sinistra = Preferiti) e pull-to-refresh (`RefreshBox`/`Loader`) su Home, Esplora, La tua musica, Preferiti, Cerca e dettagli.
+
+## Android Auto spinner infinito (1.8.1)
+
+- Sintomo (Michele, auto reale): audio in riproduzione ma schermo Android Auto in caricamento continuo.
+- Cause nel codice: artwork XL 1000px su ogni MediaItem (`Track.artworkUri` preferiva `coverXl`); callback browse senza tetto (API con timeout 30 s = spinner per mezzo minuto, future completata solo a fine rete); `DeezerDataSource.open` restituiva `LENGTH_UNSET` (caricamento/seek ignoti a ExoPlayer) e `read` restituiva al massimo 2 KB per chiamata; LoadControl di default (buffer 50 s) teneva lo stato BUFFERING a lungo.
+- Fix: copertina media 250px in metadata auto/notifica; ogni callback `PlaybackService` completa entro 8 s con fallback (lista vuota/item originali), `onSearch` notifica sempre, cache contenitori playlist/radio/generi, liste importate lette su IO; lunghezza reale residua da Content-Length e letture aggregate fino a riempire la richiesta; LoadControl 15/50 s, playback 1,5 s, target 8 MB; timeout risoluzione stream 8 s (completo) / 5 s (anteprima).
+- Base: GitHub main 1.8.0 (versionCode 11) → 1.8.1 (12). La copia locale vecchia 1.3.1+Top100 parziale è stata sostituita dal main attuale; Top100 non incluso.

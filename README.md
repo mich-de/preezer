@@ -84,3 +84,7 @@ This project talks to Deezer's public and private (gw-light) APIs for personal, 
 - **YouTube Music**: accesso Google con codice dispositivo (approvi il codice in Chrome su google.com/device; token solo in locale, rimovibile, refresh automatico) per importare playlist personali, brani piaciuti e cronologia via Innertube; oppure incolla il link di una playlist pubblica/non in elenco senza account. Il login in WebView è bloccato da Google e non è più usato.
 - **Shazam**: accesso con link via email (stesso flusso di shazam.com/privacy; sessione Firebase solo in locale, rimovibile) e lettura libreria account dove raggiungibile; in ripiego condividi un brano da Shazam verso Preezer, incolla link Shazam o righe `Artista - Titolo`, o importa un file di testo. Nessuna API/export ufficiale Shazam e libreria web chiusa: la lista locale è "I miei Shazam".
 - I brani vengono abbinati a Deezer (cache locale); i non trovati restano visibili come non abbinati. Liste importate anche in Android Auto ("La tua musica").
+
+## Android Auto (1.8.1)
+
+- Fix schermo in caricamento continuo con audio in riproduzione: copertine leggere (250px) in auto, risposte browse con timeout e fallback, lunghezza stream reale e buffer di riproduzione più corti.

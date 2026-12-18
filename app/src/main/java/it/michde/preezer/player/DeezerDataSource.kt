@@ -103,7 +103,20 @@ class DeezerDataSource : BaseDataSource(/* isNetwork = */ true) {
             }
             transferStarted(dataSpec)
             transferOpen = true
-            return C.LENGTH_UNSET.toLong()
+            // Lunghezza reale residua (non LENGTH_UNSET): con lunghezza ignota
+            // ExoPlayer resta in caricamento e Android Auto gira all'infinito
+            // pur con l'audio in riproduzione; inoltre lo seek resta disabilitato.
+            val total = conn.contentLengthLong
+            val remaining = when {
+                total < 0 -> C.LENGTH_UNSET.toLong()
+                conn.responseCode == 206 -> total - skipInChunk
+                else -> total - aligned - skipInChunk
+            }
+            return if (dataSpec.length != C.LENGTH_UNSET.toLong() && remaining > 0) {
+                minOf(remaining, dataSpec.length)
+            } else {
+                remaining
+            }
         } catch (e: Exception) {
             throw HttpDataSource.HttpDataSourceException.createForIOException(
                 java.io.IOException(e),
@@ -115,27 +128,33 @@ class DeezerDataSource : BaseDataSource(/* isNetwork = */ true) {
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0
-        while (plainOffset >= plain.size) {
-            if (streamEnded) return C.RESULT_END_OF_INPUT
-            val chunk = readRawChunk()
-            if (chunk == null) {
-                val tail = decryptor?.finish() ?: ByteArray(0)
-                streamEnded = true
-                plain = tail
-                plainOffset = 0
-                if (plain.isEmpty()) return C.RESULT_END_OF_INPUT
-                break
+        // Aggrega più chunk decifrati per chiamata (fino a riempire la richiesta):
+        // restituire 2 KB alla volta affamava il loader e teneva il buffering attivo.
+        var copied = 0
+        while (copied < length) {
+            if (plainOffset >= plain.size) {
+                if (streamEnded) break
+                val chunk = readRawChunk()
+                if (chunk == null) {
+                    plain = decryptor?.finish() ?: ByteArray(0)
+                    streamEnded = true
+                    plainOffset = 0
+                    if (plain.isEmpty()) break
+                } else {
+                    // feed() avanza il conteggio chunk (parity % 3) e decifra solo i chunk cifrati.
+                    plain = decryptor?.feed(chunk) ?: chunk
+                    plainOffset = 0
+                    continue
+                }
             }
-            val dec = decryptor
-            // feed() avanza il conteggio chunk (parity % 3) e decifra solo i chunk cifrati.
-            plain = dec?.feed(chunk) ?: chunk
-            plainOffset = 0
+            val toCopy = minOf(length - copied, plain.size - plainOffset)
+            System.arraycopy(plain, plainOffset, buffer, offset + copied, toCopy)
+            plainOffset += toCopy
+            copied += toCopy
         }
-        val toCopy = minOf(length, plain.size - plainOffset)
-        System.arraycopy(plain, plainOffset, buffer, offset, toCopy)
-        plainOffset += toCopy
-        bytesTransferred(toCopy)
-        return toCopy
+        if (copied == 0) return C.RESULT_END_OF_INPUT
+        bytesTransferred(copied)
+        return copied
     }
 
     private var uri: Uri? = null

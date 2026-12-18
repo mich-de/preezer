@@ -16,7 +16,9 @@ import it.michde.preezer.data.Track
  */
 fun Track.streamUri(): Uri = "preezer://track/$id".toUri()
 
-fun Track.artworkUri(): Uri? = (album?.coverXl ?: album?.coverMedium)
+// Copertina media (250px), non XL (1000px): Android Auto la scarica per ogni
+// voce di lista e per il now playing; l'XL teneva lo schermo in caricamento.
+fun Track.artworkUri(): Uri? = (album?.coverMedium ?: album?.coverXl)
     ?.takeIf { it.isNotBlank() }?.toUri()
 
 fun Track.toMediaMetadata(browsable: Boolean = false): MediaMetadata =

@@ -15,6 +15,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import it.michde.preezer.data.DeezerApi
@@ -81,6 +82,16 @@ class PlaybackEngine private constructor(context: Context) {
         )
         .setHandleAudioBecomingNoisy(true)
         .setWakeMode(C.WAKE_MODE_NETWORK)
+        // Buffer corti: con lo stream decrittato al volo il default (50 s) teneva
+        // il player in BUFFERING a lungo e Android Auto mostrava lo spinner
+        // anche con l'audio già in riproduzione.
+        .setLoadControl(
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(15_000, 50_000, 1_500, 3_000)
+                .setTargetBufferBytes(8 * 1024 * 1024)
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .build(),
+        )
         .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
         .build()
 

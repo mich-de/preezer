@@ -14,6 +14,7 @@ import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Risolve l'URI sintetico `preezer://track/<id>` nello stream vero al momento del
@@ -109,7 +110,9 @@ class ResolvingDataSource(
 
         private suspend fun resolveFresh(trackId: Long): Resolved {
             // 1. Brano completo (login automatico se c'è un ARL valido).
-            val full = runCatching { client.resolveStream(trackId.toString()) }
+            val full = runCatching {
+                withTimeoutOrNull(8_000) { client.resolveStream(trackId.toString()) }
+            }
                 .onFailure {
                     android.util.Log.e(
                         "Preezer",
@@ -127,7 +130,9 @@ class ResolvingDataSource(
             val url = if (known.isNotBlank() && !PreviewExpiry.isExpired(known)) {
                 known
             } else {
-                runCatching { api.freshTrack(trackId).preview }.getOrDefault("")
+                runCatching {
+                    withTimeoutOrNull(5_000) { api.freshTrack(trackId).preview }
+                }.getOrNull().orEmpty()
             }
             if (url.isBlank()) throw IOException("Nessuno stream disponibile per il brano $trackId")
             val expiry = PreviewExpiry.expiryMs(url)
