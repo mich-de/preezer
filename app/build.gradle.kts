@@ -7,14 +7,15 @@ plugins {
 
 android {
     namespace = "it.michde.preezer"
-    compileSdk = 36
+    compileSdk = 37
+    compileSdkMinor = 2
 
     defaultConfig {
         applicationId = "it.michde.preezer"
         minSdk = 26
-        targetSdk = 36
-        versionCode = 6
-        versionName = "1.4.0"
+        targetSdk = 37
+        versionCode = 7
+        versionName = "1.5.0"
     }
 
     buildTypes {
@@ -61,6 +62,7 @@ dependencies {
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.session)
     implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
     implementation(libs.ktor.client.core)
     implementation(libs.ktor.client.okhttp)
     implementation(libs.ktor.client.content.negotiation)

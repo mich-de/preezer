@@ -1,6 +1,7 @@
 package it.michde.preezer.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -42,6 +43,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
@@ -113,7 +115,19 @@ fun PreezerApp(vm: AppViewModel) {
             }
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+                            MaterialTheme.colorScheme.background,
+                        ),
+                    ),
+                )
+                .padding(padding),
+        ) {
             Row(Modifier.fillMaxSize()) {
                 if (wide) {
                     NavigationRail(windowInsets = WindowInsets(0), containerColor = MaterialTheme.colorScheme.background) {
@@ -277,6 +291,11 @@ private fun TopBar(vm: AppViewModel) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
         )
+        if (vm.current != Screen.Search) {
+            IconButton(onClick = { vm.selectTab(Screen.Search) }) {
+                Icon(Icons.Search, contentDescription = "Cerca")
+            }
+        }
         IconButton(onClick = { vm.selectTab(Screen.Settings) }) {
             Icon(Icons.Settings, contentDescription = "Impostazioni")
         }

@@ -2,21 +2,37 @@ package it.michde.preezer.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,8 +44,13 @@ import it.michde.preezer.data.Album
 import it.michde.preezer.data.Chart
 import it.michde.preezer.data.Genre
 import it.michde.preezer.data.Radio
+import it.michde.preezer.data.ReleaseFilter
+import it.michde.preezer.data.Track
+import it.michde.preezer.data.filterNewReleases
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import java.time.LocalDate
 
 /** Colori pieni per le card dei generi (stile Deezer Discover). */
 private val genreColors = listOf(
@@ -46,18 +67,32 @@ private data class ExploreData(
     val chart: Chart,
     val genres: List<Genre>,
     val radios: List<Radio>,
+    val fresh: List<Track>,
 )
 
-/** Schermata "Esplora": Flow, generi, radio, playlist, top brani. */
+/** Schermata "Esplora": Flow, nuove uscite, generi, radio, playlist, top brani. */
 @Composable
 fun ExploreScreen(actions: Actions) {
     val api = actions.vm.api
+    var releaseFilter by rememberSaveable { mutableStateOf(ReleaseFilter.TODAY) }
+    var releaseAttempt by remember { mutableIntStateOf(0) }
+    val releases by produceState<Load<List<Album>>>(Load.Loading, releaseAttempt) {
+        value = Load.Loading
+        value = try {
+            Load.Ready(api.newReleases())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Load.Failed(e.userMessage())
+        }
+    }
     Loader("explore", load = {
         coroutineScope {
             val chart = async { api.chart() }
             val genres = async { api.genres() }
             val radios = async { runCatching { api.radios() }.getOrDefault(emptyList()) }
-            ExploreData(chart.await(), genres.await(), radios.await())
+            val fresh = async { runCatching { api.freshTracks() }.getOrDefault(emptyList()) }
+            ExploreData(chart.await(), genres.await(), radios.await(), fresh.await())
         }
     }) { d ->
         LazyColumn(Modifier.fillMaxSize(), state = rememberLazyListState()) {
@@ -69,6 +104,35 @@ fun ExploreScreen(actions: Actions) {
                         val t = d.chart.tracks.data
                         if (t.isNotEmpty()) actions.vm.player.play(t, 0)
                     },
+                )
+            }
+            if (d.chart.tracks.data.isNotEmpty() || d.fresh.isNotEmpty()) {
+                item { SectionTitle("Mix veloci") }
+                item {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (d.chart.tracks.data.isNotEmpty()) item(key = "mix-top") {
+                            MixCard("Top Mix", "${d.chart.tracks.data.size} brani di tendenza", MixViolet) {
+                                actions.vm.player.playMix(d.chart.tracks.data)
+                            }
+                        }
+                        if (d.fresh.isNotEmpty()) item(key = "mix-fresh") {
+                            MixCard("Fresh Mix", "Nuove uscite della settimana", MixSunset) {
+                                actions.vm.player.playMix(d.fresh)
+                            }
+                        }
+                    }
+                }
+            }
+            item {
+                NewReleasesSection(
+                    state = releases,
+                    filter = releaseFilter,
+                    onFilterChange = { releaseFilter = it },
+                    onRetry = { releaseAttempt++ },
+                    onAlbum = { actions.vm.open(Screen.AlbumDetail(it.id, it.title)) },
                 )
             }
             if (d.genres.isNotEmpty()) {
@@ -107,6 +171,95 @@ fun ExploreScreen(actions: Actions) {
             item { SectionTitle("Top brani") }
             trackItems(d.chart.tracks.data, actions.vm, actions.openTrack, limit = 10)
             item { Attribution() }
+        }
+    }
+}
+
+/** Sezione "Nuove uscite" con filtri Di oggi / Domani / Weekend e card album. */
+@Composable
+private fun NewReleasesSection(
+    state: Load<List<Album>>,
+    filter: ReleaseFilter,
+    onFilterChange: (ReleaseFilter) -> Unit,
+    onRetry: () -> Unit,
+    onAlbum: (Album) -> Unit,
+) {
+    SectionTitle("Nuove uscite")
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        ReleaseFilter.entries.forEach { item ->
+            FilterChip(
+                selected = filter == item,
+                onClick = { onFilterChange(item) },
+                label = { Text(item.label) },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+            )
+        }
+    }
+    when (state) {
+        Load.Idle, Load.Loading -> Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            Text(
+                "Carico le nuove uscite…",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        is Load.Failed -> Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "Nuove uscite non disponibili.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TextButton(onClick = onRetry) { Text("Riprova") }
+        }
+
+        is Load.Ready -> {
+            val today = LocalDate.now()
+            val albums = remember(state.value, filter, today) {
+                filterNewReleases(state.value, filter, today)
+            }
+            if (albums.isEmpty()) {
+                Text(
+                    when (filter) {
+                        ReleaseFilter.TODAY -> "Nessuna nuova uscita oggi."
+                        ReleaseFilter.TOMORROW -> "Nessuna nuova uscita domani."
+                        ReleaseFilter.WEEKEND -> "Nessuna nuova uscita nel weekend."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            } else {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    items(albums, key = { it.id }) { album ->
+                        MediaCard(album.title, album.artist?.name, album.coverMedium, {
+                            onAlbum(album)
+                        })
+                    }
+                }
+            }
         }
     }
 }

@@ -321,10 +321,13 @@ fun ImportedDetailScreen(screen: Screen.ImportedDetail, actions: Actions) {
                     modifier = Modifier.padding(16.dp),
                 )
                 if (ordered.isNotEmpty()) {
-                    Button(
-                        onClick = { vm.player.play(ordered, 0) },
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                    ) { Text("Riproduci tutto") }
+                    Row(
+                        Modifier.padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(onClick = { vm.player.play(ordered, 0) }) { Text("Riproduci tutto") }
+                        Button(onClick = { vm.player.playMix(ordered) }) { Text("Mix") }
+                    }
                 }
             }
             trackItems(ordered, vm, actions.openTrack)

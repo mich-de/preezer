@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -43,6 +45,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
@@ -52,8 +55,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
 import it.michde.preezer.data.Album
 import it.michde.preezer.data.Artist
+import it.michde.preezer.data.Chart
 import it.michde.preezer.data.GeneratedArl
+import it.michde.preezer.data.Genre
 import it.michde.preezer.data.Playlist
+import it.michde.preezer.data.Radio
 import it.michde.preezer.data.Track
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -86,10 +92,19 @@ fun ScreenContent(screen: Screen, actions: Actions) {
 }
 
 private data class HomeData(
-    val chart: it.michde.preezer.data.Chart,
-    val genres: List<it.michde.preezer.data.Genre>,
-    val mixes: List<it.michde.preezer.data.Radio>,
+    val chart: Chart,
+    val genres: List<Genre>,
+    val mixes: List<Radio>,
     val recent: List<Track>,
+    val fresh: List<Track>,
+    val radioTracks: List<Track>,
+)
+
+private data class HomeMix(
+    val title: String,
+    val subtitle: String,
+    val colors: List<Color>,
+    val tracks: List<Track>,
 )
 
 @Composable
@@ -99,17 +114,43 @@ private fun HomeScreen(a: Actions) {
         coroutineScope {
             val chart = async { api.chart() }
             val genres = async { api.genres() }
-            val mixes = async { runCatching { api.radios() }.getOrDefault(emptyList()) }
+            val radios = async { runCatching { api.radios() }.getOrDefault(emptyList()) }
+            val fresh = async { runCatching { api.freshTracks() }.getOrDefault(emptyList()) }
+            val radioTracks = async {
+                val first = radios.await().firstOrNull() ?: return@async emptyList()
+                runCatching { api.radioTracks(first.id) }.getOrDefault(emptyList())
+            }
             val recent = async {
                 runCatching {
                     val ids = a.vm.client.recentTrackIds().take(30)
                     if (ids.isEmpty()) emptyList() else api.tracksByIds(ids)
                 }.getOrDefault(emptyList())
             }
-            HomeData(chart.await(), genres.await(), mixes.await(), recent.await())
+            HomeData(
+                chart.await(),
+                genres.await(),
+                radios.await(),
+                recent.await(),
+                fresh.await(),
+                radioTracks.await(),
+            )
         }
     }) { home ->
-        val (chart, genres, mixes, recent) = home
+        val (chart, genres, mixes, recent, fresh, radioTracks) = home
+        val homeMixes = buildList {
+            if (chart.tracks.data.isNotEmpty()) {
+                add(HomeMix("Top Mix", "${chart.tracks.data.size} brani di tendenza", MixViolet, chart.tracks.data))
+            }
+            if (fresh.isNotEmpty()) {
+                add(HomeMix("Fresh Mix", "Nuove uscite della settimana", MixSunset, fresh))
+            }
+            if (radioTracks.isNotEmpty()) {
+                add(HomeMix("Radio Mix", "Il meglio delle radio", MixOcean, radioTracks))
+            }
+            if (recent.size >= 2) {
+                add(HomeMix("Recent Mix", "Riascolta in ordine casuale", MixLime, recent))
+            }
+        }
         LazyColumn(Modifier.fillMaxSize(), state = rememberLazyListState()) {
             item {
                 FlowHero(
@@ -117,9 +158,24 @@ private fun HomeScreen(a: Actions) {
                     subtitle = "Brani scelti per te, in continuazione",
                     onPlay = {
                         val t = chart.tracks.data
-                        if (t.isNotEmpty()) a.vm.player.play(t, 0)
+                        if (t.isNotEmpty()) a.vm.player.playMix(t)
                     },
                 )
+            }
+            if (homeMixes.isNotEmpty()) {
+                item { SectionTitle("I tuoi mix") }
+                item {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(homeMixes, key = { it.title }) { mix ->
+                            MixCard(mix.title, mix.subtitle, mix.colors) {
+                                a.vm.player.playMix(mix.tracks)
+                            }
+                        }
+                    }
+                }
             }
             if (recent.isNotEmpty()) item { SectionTitle("Ascoltati di recente") }
             if (recent.isNotEmpty()) item {
@@ -285,6 +341,7 @@ private fun ArtistScreen(s: Screen.ArtistDetail, a: Actions) {
                     subtitle = "${formatCount(p.artist.fans)} fan · ${p.artist.albumCount} album",
                     onPlayAll = { a.vm.player.play(p.top, 0) }.takeIf { p.top.isNotEmpty() },
                     onOpen = { a.openDeezer(DeezerLink.Artist, p.artist.id) },
+                    onMix = { a.vm.player.playMix(p.top) }.takeIf { p.top.isNotEmpty() },
                     circle = true,
                 )
             }
@@ -320,6 +377,7 @@ private fun AlbumScreen(s: Screen.AlbumDetail, a: Actions) {
                     subtitle = listOfNotNull(album.releaseDate?.take(4), "${tracks.size} brani").joinToString(" · "),
                     onPlayAll = { a.vm.player.play(tracks, 0) }.takeIf { tracks.isNotEmpty() },
                     onOpen = { a.openDeezer(DeezerLink.Album, album.id) },
+                    onMix = { a.vm.player.playMix(tracks) }.takeIf { tracks.isNotEmpty() },
                     extra = album.artist?.let { artist ->
                         @Composable { TextButton(onClick = { a.artist(artist) }) { Text(artist.name) } }
                     },
@@ -353,6 +411,7 @@ private fun PlaylistScreen(s: Screen.PlaylistDetail, a: Actions) {
                     ).joinToString(" · "),
                     onPlayAll = { a.vm.player.play(tracks, 0) }.takeIf { tracks.isNotEmpty() },
                     onOpen = { a.openDeezer(DeezerLink.Playlist, playlist.id) },
+                    onMix = { a.vm.player.playMix(tracks) }.takeIf { tracks.isNotEmpty() },
                 )
             }
             trackItems(tracks, a.vm, a.openTrack)
@@ -373,6 +432,13 @@ private fun GenreScreen(s: Screen.GenreDetail, a: Actions) {
         }
     }) { (chart, artists, radios) ->
         LazyColumn(Modifier.fillMaxSize(), state = rememberLazyListState()) {
+            if (chart.isNotEmpty()) item {
+                MixBanner(
+                    title = "Mix ${s.name}",
+                    subtitle = "Brani del genere in ordine casuale",
+                    colors = MixFire,
+                ) { a.vm.player.playMix(chart) }
+            }
             if (chart.isNotEmpty()) item { SectionTitle("Top brani") }
             trackItems(chart, a.vm, a.openTrack, limit = 10)
             item {
@@ -401,6 +467,7 @@ private fun RadioScreen(s: Screen.RadioDetail, a: Actions) {
                     subtitle = "Radio · ${tracks.size} brani",
                     onPlayAll = { a.vm.player.play(tracks, 0) }.takeIf { tracks.isNotEmpty() },
                     onOpen = null,
+                    onMix = { a.vm.player.playMix(tracks) }.takeIf { tracks.isNotEmpty() },
                 )
             }
             trackItems(tracks, a.vm, a.openTrack)

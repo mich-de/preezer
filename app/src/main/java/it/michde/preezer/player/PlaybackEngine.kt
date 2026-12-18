@@ -23,6 +23,7 @@ import it.michde.preezer.data.Track
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlin.random.Random
 
 /**
  * Motore di riproduzione unico del processo: un solo ExoPlayer condiviso da UI telefono
@@ -188,6 +189,14 @@ class PlaybackEngine private constructor(context: Context) {
         exo.prepare()
         exo.play()
         startService()
+    }
+
+    /** Avvia un mix: shuffle attivo e partenza da un brano casuale della lista. */
+    fun playMix(tracks: List<Track>) {
+        val readable = tracks.filter { it.readable }
+        if (readable.isEmpty()) return
+        shuffle = true
+        play(readable, Random.nextInt(readable.size))
     }
 
     fun toggle() {

@@ -54,7 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
+import coil3.compose.AsyncImage
 import it.michde.preezer.data.Track
 import kotlinx.coroutines.CancellationException
 import java.text.NumberFormat
@@ -86,16 +86,16 @@ fun MediaCard(
     Surface(
         onClick = onClick,
         interactionSource = interaction,
-        shape = RoundedCornerShape(12.dp),
-        color = if (focused) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent,
-        border = if (focused) BorderStroke(3.dp, MaterialTheme.colorScheme.primary) else null,
+        shape = RoundedCornerShape(16.dp),
+        color = if (focused) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainer,
+        border = if (focused) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
         modifier = modifier.graphicsLayer { scaleX = scale; scaleY = scale },
     ) {
         Column(Modifier.padding(8.dp)) {
             Artwork(
                 image,
                 Modifier.fillMaxWidth().aspectRatio(1f),
-                if (circle) CircleShape else RoundedCornerShape(8.dp),
+                if (circle) CircleShape else RoundedCornerShape(12.dp),
             )
             Spacer(Modifier.height(8.dp))
             Text(
@@ -120,16 +120,28 @@ fun MediaCard(
 
 @Composable
 fun SectionTitle(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.titleLarge,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.5).sp,
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 8.dp),
-    )
+    ) {
+        Box(
+            Modifier
+                .width(4.dp)
+                .height(18.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(MaterialTheme.colorScheme.primary),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.5).sp,
+        )
+    }
 }
 
-/** Hero card in cima alla Home: scheda scura con alone viola, titolo pesante, FAB play viola. */
+/** Hero in cima alla Home/Esplora: gradiente viola-magenta, etichetta MIX, FAB play bianco. */
 @Composable
 fun FlowHero(
     title: String,
@@ -139,32 +151,54 @@ fun FlowHero(
 ) {
     Surface(
         onClick = onPlay,
-        shape = RoundedCornerShape(24.dp),
-        color = Color(0xFF121116),
+        shape = RoundedCornerShape(28.dp),
+        color = Color(0xFF15101F),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
         Box(
             Modifier
                 .fillMaxWidth()
                 .background(
-                    Brush.horizontalGradient(
+                    Brush.linearGradient(
                         listOf(
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
-                            Color.Transparent,
+                            Color(0xFF3B1470),
+                            Color(0xFF8A2BE2),
+                            Color(0xFFC81E8A),
                         ),
                     ),
                 ),
         ) {
+            Box(
+                Modifier
+                    .size(170.dp)
+                    .align(Alignment.TopEnd)
+                    .background(
+                        Brush.radialGradient(
+                            listOf(Color.White.copy(alpha = 0.24f), Color.Transparent),
+                        ),
+                        CircleShape,
+                    ),
+            )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth().padding(20.dp),
             ) {
                 Column(Modifier.weight(1f)) {
+                    Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.20f)) {
+                        Text(
+                            "MIX INFINITO",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 1.4.sp,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
                     Text(
                         title,
-                        style = MaterialTheme.typography.headlineMedium,
+                        style = MaterialTheme.typography.headlineLarge,
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = (-1).sp,
                         color = Color.White,
@@ -173,25 +207,156 @@ fun FlowHero(
                     Text(
                         subtitle,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.80f),
+                        color = Color.White.copy(alpha = 0.88f),
                     )
                 }
                 Spacer(Modifier.width(16.dp))
                 Surface(
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(56.dp),
+                    color = Color.White,
+                    modifier = Modifier.size(60.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             Icons.Play,
                             contentDescription = title,
-                            tint = Color.White,
-                            modifier = Modifier.size(30.dp),
+                            tint = Color(0xFF5B1FB0),
+                            modifier = Modifier.size(34.dp),
                         )
                     }
                 }
             }
+        }
+    }
+}
+
+/** Gradienti vivaci per le card dei mix casuali. */
+val MixViolet = listOf(Color(0xFF7B2FF7), Color(0xFFF107A3))
+val MixSunset = listOf(Color(0xFFFF5F6D), Color(0xFFFFC371))
+val MixOcean = listOf(Color(0xFF00C6FB), Color(0xFF005BEA))
+val MixLime = listOf(Color(0xFF11998E), Color(0xFF38EF7D))
+val MixFire = listOf(Color(0xFFF83600), Color(0xFFF9D423))
+
+/** Card colorata per un mix casuale: tocco = parte subito in shuffle. */
+@Composable
+fun MixCard(
+    title: String,
+    subtitle: String,
+    colors: List<Color>,
+    modifier: Modifier = Modifier.width(200.dp),
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(20.dp),
+        color = Color.Transparent,
+        modifier = modifier.height(112.dp),
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Brush.linearGradient(colors))
+                .padding(14.dp),
+        ) {
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.22f),
+                        modifier = Modifier.size(30.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Shuffle,
+                                contentDescription = "Mix",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        "MIX",
+                        color = Color.White.copy(alpha = 0.92f),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 1.4.sp,
+                    )
+                }
+                Column {
+                    Text(
+                        title,
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        subtitle,
+                        color = Color.White.copy(alpha = 0.86f),
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Banner a tutta larghezza per avviare un mix da una lista. */
+@Composable
+fun MixBanner(
+    title: String,
+    subtitle: String,
+    colors: List<Color>,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(20.dp),
+        color = Color.Transparent,
+        modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Brush.linearGradient(colors))
+                .padding(16.dp),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = Color.White.copy(alpha = 0.22f),
+                modifier = Modifier.size(40.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Shuffle,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(
+                    title,
+                    color = Color.White,
+                    fontWeight = FontWeight.ExtraBold,
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    subtitle,
+                    color = Color.White.copy(alpha = 0.86f),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Icon(Icons.Play, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
         }
     }
 }
@@ -344,6 +509,7 @@ fun DetailHeader(
     subtitle: String?,
     onPlayAll: (() -> Unit)?,
     onOpen: (() -> Unit)?,
+    onMix: (() -> Unit)? = null,
     circle: Boolean = false,
     extra: (@Composable () -> Unit)? = null,
 ) {
@@ -382,6 +548,32 @@ fun DetailHeader(
                 }
             }
             Spacer(Modifier.weight(1f))
+            if (onMix != null) {
+                Surface(
+                    onClick = onMix,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    ) {
+                        Icon(
+                            Icons.Shuffle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "Mix",
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+            }
             if (onPlayAll != null) {
                 Surface(
                     onClick = onPlayAll,

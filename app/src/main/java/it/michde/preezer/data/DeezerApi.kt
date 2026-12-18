@@ -12,6 +12,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -79,6 +80,7 @@ class DeezerApi(
     private val cache = object : LinkedHashMap<String, Pair<Long, JsonElement>>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, JsonElement>>) = size > 100
     }
+    private var newReleasesCache: Pair<Long, List<Album>>? = null
 
     private val ktorClient by lazy {
         HttpClient(OkHttp) {
@@ -123,6 +125,53 @@ class DeezerApi(
 
     /** Traccia letta senza cache: serve un URL di anteprima appena firmato. */
     suspend fun freshTrack(id: Long) = get("track/$id", Track.serializer(), useCache = false)
+
+    /**
+     * Brani della playlist "Radar Weekly" (nuove uscite aggiornate ogni venerdì da Deezer).
+     * Una sola richiesta, in cache 5 minuti; base per Fresh Mix e per [newReleases].
+     */
+    suspend fun freshTracks(): List<Track> =
+        page("playlist/$RADAR_WEEKLY_PLAYLIST_ID/tracks?limit=$NEW_RELEASES_LIMIT", Track.serializer())
+
+    /**
+     * Album delle nuove uscite evidenziate da Deezer nella playlist Radar Weekly.
+     * La playlist viene aggiornata ogni venerdì; si leggono i primi 40 brani e i relativi
+     * album (con `release_date`) per restare sotto la quota pubblica di 50 richieste/5 s.
+     * Il risultato è in cache 30 minuti perché la lista cambia al massimo una volta a settimana.
+     */
+    suspend fun newReleases(): List<Album> {
+        synchronized(this) {
+            newReleasesCache
+                ?.takeIf { System.currentTimeMillis() - it.first < NEW_RELEASES_TTL_MS }
+                ?.let { return it.second }
+        }
+        val tracks = freshTracks()
+        val albumIds = tracks.mapNotNull { it.album?.id }.distinct()
+        val albums = coroutineScope {
+            albumIds.map { id ->
+                async {
+                    try {
+                        get("album/$id", Album.serializer())
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        null
+                    }
+                }
+            }.awaitAll().filterNotNull()
+        }.distinctBy { it.id }
+            .sortedWith(
+                compareByDescending<Album> { it.releaseDate.orEmpty() }
+                    .thenBy { it.artist?.name.orEmpty().lowercase() }
+                    .thenBy { it.title.lowercase() },
+            )
+        if (albums.isNotEmpty()) {
+            synchronized(this) {
+                newReleasesCache = System.currentTimeMillis() to albums
+            }
+        }
+        return albums
+    }
 
     /**
      * Brani per id, recuperati singolarmente in parallelo: l'endpoint pubblico non accetta
@@ -230,6 +279,9 @@ class DeezerApi(
 
     companion object {
         const val QUOTA_EXCEEDED = 4
+        private const val RADAR_WEEKLY_PLAYLIST_ID = 1282495565L
+        private const val NEW_RELEASES_LIMIT = 40
+        private const val NEW_RELEASES_TTL_MS = 30 * 60_000L
 
         private fun enc(q: String) = URLEncoder.encode(q.trim(), "UTF-8").replace("+", "%20")
 

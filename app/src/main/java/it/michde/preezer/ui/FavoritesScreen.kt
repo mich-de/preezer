@@ -7,14 +7,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
-/** Schermata "Preferiti": brani salvati su Deezer, ordine alfabetico, max 200. */
+/** Schermata "Preferiti": brani salvati su Deezer, con mix casuale e lista completa. */
 @Composable
 fun FavoritesScreen(actions: Actions) {
     Loader("favorites", load = {
@@ -28,27 +27,30 @@ fun FavoritesScreen(actions: Actions) {
         if (tracks.isEmpty()) {
             Centered {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Nessun preferito ancora", style = MaterialTheme.typography.titleMedium)
-                    TextButton(onClick = {}) { Text("Tocca il cuore di un brano per salvarlo") }
+                    Text(
+                        "Nessun preferito ancora",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    Text(
+                        "Tocca il cuore su un brano per salvarlo qui.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
                 }
             }
             return@Loader
         }
         LazyColumn(Modifier.fillMaxSize(), state = rememberLazyListState()) {
             item {
-                Text(
-                    "Preferiti",
-                    style = MaterialTheme.typography.displaySmall,
-                    fontWeight = FontWeight.ExtraBold,
-                    modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 8.dp),
-                )
-            }
-            item {
-                Text(
-                    if (tracks.size == 1) "1 brano" else "${formatCount(tracks.size)} brani",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                DetailHeader(
+                    image = tracks.first().album?.coverXl ?: tracks.first().album?.coverMedium,
+                    title = "Preferiti",
+                    subtitle = if (tracks.size == 1) "1 brano" else "${formatCount(tracks.size)} brani",
+                    onPlayAll = { actions.vm.player.play(tracks, 0) },
+                    onOpen = null,
+                    onMix = { actions.vm.player.playMix(tracks) },
                 )
             }
             trackItems(tracks, actions.vm, actions.openTrack)
