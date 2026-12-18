@@ -1,13 +1,21 @@
 package it.michde.preezer.ui
 
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -27,6 +35,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -34,12 +43,16 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,7 +62,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,7 +75,9 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import it.michde.preezer.data.Artist
 import it.michde.preezer.data.Track
+import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -374,7 +394,7 @@ fun <T> Shelf(title: String, items: List<T>, key: (T) -> Any, card: @Composable 
     }
 }
 
-/** Righe brano: tocco = ascolto (completo con ARL, altrimenti anteprima), icona esterna = app Deezer. */
+/** Righe brano: tocco = ascolto, swipe destra = metti in coda, swipe sinistra = preferiti. */
 fun LazyListScope.trackItems(
     tracks: List<Track>,
     vm: AppViewModel,
@@ -397,6 +417,7 @@ fun LazyListScope.trackItems(
             isDownloaded = track.id in vm.downloadedIds,
             isFavorite = track.id in vm.favoriteIds,
             onToggleFavorite = { vm.toggleFavorite(track) },
+            onEnqueue = { vm.enqueueNext(track) },
             onArtist = onArtist,
         )
     }
@@ -415,106 +436,247 @@ fun TrackRow(
     isDownloaded: Boolean = false,
     isFavorite: Boolean = false,
     onToggleFavorite: (() -> Unit)? = null,
+    onEnqueue: (() -> Unit)? = null,
     onArtist: ((Artist) -> Unit)? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val swipeThreshold = with(density) { 72.dp.toPx() }
+    val maxSwipe = with(density) { 124.dp.toPx() }
+    val edgeGuardPx = with(density) { 28.dp.toPx() }
+
+    var swipeOffset by remember(track.id) { mutableFloatStateOf(0f) }
+    var swiping by remember(track.id) { mutableStateOf(false) }
+    var crossed by remember(track.id) { mutableStateOf(false) }
+
+    val animOffset by animateFloatAsState(
+        targetValue = swipeOffset,
+        animationSpec = if (swiping) tween(0) else spring(stiffness = Spring.StiffnessMedium),
+        label = "trackSwipe",
+    )
+
     val highlight = when {
         focused -> MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
         isCurrent -> MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+        abs(animOffset) > 1f -> MaterialTheme.colorScheme.surfaceContainerLow
         else -> Color.Transparent
     }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+
+    val swipeEnabled = onEnqueue != null || onToggleFavorite != null
+
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 8.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(highlight)
-            .clickable(interactionSource = interaction, indication = ripple(), onClick = onPlay)
-            .alpha(if (track.hasPreview) 1f else 0.45f)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .clip(RoundedCornerShape(12.dp)),
     ) {
-        if (showArt) {
-            Artwork(track.album?.coverMedium, Modifier.size(48.dp), RoundedCornerShape(6.dp))
-        } else {
-            Text(
-                "$number",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.width(32.dp),
-            )
-        }
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(
-                track.displayTitle,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            val artist = track.artist
-            val artistLine = listOfNotNull(if (track.explicit) "E" else null, artist?.name).joinToString(" · ")
-            if (artist != null && onArtist != null) {
-                Text(
-                    artistLine,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .clickable { onArtist(artist) }
-                        .padding(vertical = 2.dp),
-                )
+        // Sfondo rivelato durante lo swipe orizzontale (destra = In coda, sinistra = Preferito).
+        if (abs(animOffset) > 1f) {
+            val rightSwipe = animOffset > 0f
+            val progress = (abs(animOffset) / swipeThreshold).coerceIn(0f, 1f)
+            val bgColor = if (rightSwipe) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.25f + 0.60f * progress)
             } else {
-                Text(
-                    artistLine,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Color(0xFFD81B60).copy(alpha = 0.25f + 0.60f * progress)
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = if (rightSwipe) Arrangement.Start else Arrangement.End,
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(bgColor)
+                    .padding(horizontal = 16.dp),
+            ) {
+                val badgeScale = 0.85f + 0.20f * progress
+                if (rightSwipe) {
+                    Icon(
+                        Icons.QueueAdd,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier
+                            .size(22.dp)
+                            .graphicsLayer { scaleX = badgeScale; scaleY = badgeScale },
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "In coda",
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                } else {
+                    Text(
+                        if (isFavorite) "Rimuovi" else "Preferito",
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Icon(
+                        Icons.Heart,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier
+                            .size(22.dp)
+                            .graphicsLayer { scaleX = badgeScale; scaleY = badgeScale },
+                    )
+                }
             }
         }
-        if (onToggleFavorite != null) {
-            IconButton(onClick = onToggleFavorite) {
-                Icon(
-                    Icons.Heart,
-                    contentDescription = if (isFavorite) "Rimuovi dai preferiti" else "Aggiungi ai preferiti",
-                    modifier = Modifier.size(20.dp),
-                    tint = if (isFavorite) {
-                        MaterialTheme.colorScheme.primary
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer { translationX = animOffset }
+                .clip(RoundedCornerShape(12.dp))
+                .then(
+                    if (abs(animOffset) > 1f) {
+                        Modifier.background(MaterialTheme.colorScheme.background)
                     } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
+                        Modifier
                     },
                 )
+                .background(highlight)
+                .then(
+                    if (swipeEnabled) {
+                        Modifier.pointerInput(track.id, onEnqueue != null, onToggleFavorite != null) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                // Lascia libero il bordo sinistro per il gesto "indietro" di navigazione.
+                                if (down.position.x < edgeGuardPx) return@awaitEachGesture
+                                var overSlop = 0f
+                                val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
+                                    val allowRight = over > 0f && onEnqueue != null
+                                    val allowLeft = over < 0f && onToggleFavorite != null
+                                    if (allowRight || allowLeft) {
+                                        change.consume()
+                                        overSlop = over
+                                    }
+                                } ?: return@awaitEachGesture
+
+                                swiping = true
+                                crossed = false
+                                val minX = if (onToggleFavorite != null) -maxSwipe else 0f
+                                val maxX = if (onEnqueue != null) maxSwipe else 0f
+                                swipeOffset = overSlop.coerceIn(minX, maxX)
+
+                                val completed = horizontalDrag(drag.id) { change ->
+                                    val dx = change.positionChange().x
+                                    change.consume()
+                                    // Leggera resistenza elastica oltre la soglia.
+                                    val factor = if (abs(swipeOffset) > swipeThreshold) 0.45f else 0.85f
+                                    swipeOffset = (swipeOffset + dx * factor).coerceIn(minX, maxX)
+                                    val nowCrossed = abs(swipeOffset) >= swipeThreshold
+                                    if (nowCrossed && !crossed) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    crossed = nowCrossed
+                                }
+
+                                val finalOffset = swipeOffset
+                                swiping = false
+                                swipeOffset = 0f
+                                crossed = false
+                                if (completed) {
+                                    when {
+                                        finalOffset >= swipeThreshold -> onEnqueue?.invoke()
+                                        finalOffset <= -swipeThreshold -> onToggleFavorite?.invoke()
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Modifier
+                    },
+                )
+                .clickable(interactionSource = interaction, indication = ripple(), onClick = onPlay)
+                .alpha(if (track.hasPreview) 1f else 0.45f)
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+        ) {
+            if (showArt) {
+                Artwork(track.album?.coverMedium, Modifier.size(48.dp), RoundedCornerShape(6.dp))
+            } else {
+                Text(
+                    "$number",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.width(32.dp),
+                )
             }
-        }
-        IconButton(onClick = onOpen) {
-            Icon(
-                Icons.OpenExternal,
-                contentDescription = "Ascolta su Deezer",
-                modifier = Modifier.size(20.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        if (onDownload != null) {
-            IconButton(onClick = onDownload, enabled = !isDownloading) {
-                when {
-                    isDownloading -> CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp,
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(
+                    track.displayTitle,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val artist = track.artist
+                val artistLine = listOfNotNull(if (track.explicit) "E" else null, artist?.name).joinToString(" · ")
+                if (artist != null && onArtist != null) {
+                    Text(
+                        artistLine,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .clickable { onArtist(artist) }
+                            .padding(vertical = 2.dp),
                     )
-                    isDownloaded -> Icon(
-                        Icons.Check,
-                        contentDescription = "Già scaricato",
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.primary,
+                } else {
+                    Text(
+                        artistLine,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    else -> Icon(Icons.Download, contentDescription = "Scarica", modifier = Modifier.size(20.dp))
+                }
+            }
+            if (onToggleFavorite != null) {
+                IconButton(onClick = onToggleFavorite) {
+                    Icon(
+                        Icons.Heart,
+                        contentDescription = if (isFavorite) "Rimuovi dai preferiti" else "Aggiungi ai preferiti",
+                        modifier = Modifier.size(20.dp),
+                        tint = if (isFavorite) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+            }
+            IconButton(onClick = onOpen) {
+                Icon(
+                    Icons.OpenExternal,
+                    contentDescription = "Ascolta su Deezer",
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (onDownload != null) {
+                IconButton(onClick = onDownload, enabled = !isDownloading) {
+                    when {
+                        isDownloading -> CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                        )
+                        isDownloaded -> Icon(
+                            Icons.Check,
+                            contentDescription = "Già scaricato",
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        else -> Icon(Icons.Download, contentDescription = "Scarica", modifier = Modifier.size(20.dp))
+                    }
                 }
             }
         }
@@ -616,13 +778,39 @@ fun DetailHeader(
     }
 }
 
-/** Carica [load] all'ingresso nella schermata; spinner, errore con "Riprova", poi [content]. */
+/** Contenitore pull-to-refresh riutilizzabile sulle liste verticali. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun <T> Loader(key: Any, load: suspend () -> T, content: @Composable (T) -> Unit) {
+fun RefreshBox(
+    refreshing: Boolean,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier.fillMaxSize(),
+    content: @Composable BoxScope.() -> Unit,
+) {
+    PullToRefreshBox(
+        isRefreshing = refreshing,
+        onRefresh = onRefresh,
+        modifier = modifier,
+        content = content,
+    )
+}
+
+/** Carica [load] all'ingresso nella schermata; spinner iniziale, errore con "Riprova", poi [content] con pull-to-refresh. */
+@Composable
+fun <T> Loader(
+    key: Any,
+    load: suspend () -> T,
+    onRefreshExtra: (suspend () -> Unit)? = null,
+    content: @Composable (T) -> Unit,
+) {
     var attempt by remember(key) { mutableIntStateOf(0) }
-    val state by produceState<Load<T>>(Load.Loading, key, attempt) {
-        value = Load.Loading
-        value = try {
+    var state by remember(key) { mutableStateOf<Load<T>>(Load.Loading) }
+    var refreshing by remember(key) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(key, attempt) {
+        state = Load.Loading
+        state = try {
             Load.Ready(load())
         } catch (e: CancellationException) {
             throw e
@@ -630,10 +818,32 @@ fun <T> Loader(key: Any, load: suspend () -> T, content: @Composable (T) -> Unit
             Load.Failed(e.userMessage())
         }
     }
+
     when (val s = state) {
         Load.Idle, Load.Loading -> Centered { CircularProgressIndicator() }
         is Load.Failed -> ErrorMessage(s.message) { attempt++ }
-        is Load.Ready -> content(s.value)
+        is Load.Ready -> RefreshBox(
+            refreshing = refreshing,
+            onRefresh = {
+                if (!refreshing) {
+                    refreshing = true
+                    scope.launch {
+                        try {
+                            onRefreshExtra?.invoke()
+                            state = Load.Ready(load())
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            // Mantiene i contenuti già caricati se il refresh fallisce.
+                        } finally {
+                            refreshing = false
+                        }
+                    }
+                }
+            },
+        ) {
+            content(s.value)
+        }
     }
 }
 

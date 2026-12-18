@@ -96,3 +96,9 @@ Documentazione completa: `DOCUMENTAZIONE.md`.
 - `TrackRow`/`trackItems` accettano `onArtist`: il nome artista (in viola) apre `Screen.ArtistDetail`; collegato in Home, Esplora, Cerca, Preferiti, Liste importate, Album, Playlist, Radio, Genere e artista.
 - Il nome artista è cliccabile anche nel player a schermo intero (`PlayerScreen.onArtist`, chiude il player e apre l'artista) e nel mini player.
 - `ArtistScreen` mostra banner `This Is <artista>` (mix casuale dei top brani) sopra "Brani più ascoltati"; `DeezerApi.artistTop` limite 50.
+
+## Player vinile picture-disc e gesture (1.8.0)
+
+- `PlayerScreen`: giradischi Picture-Disc con copertina su tutta la superficie circolare del disco, micro-solchi, riflesso anisotropico fisso, rotazione inerziale in play/pausa e braccetto metallico animato (tocco sullo snodo = Play/Pausa); swipe orizzontale sul disco cambia brano con effetto scratch, doppio tocco mette/toglie il cuore, swipe giù e Predictive Back chiudono il player.
+- `PreezerApp` + `AndroidManifest`: swipe su/sinistra/destra sul `MiniPlayer`; `HorizontalPager` tra le 4 schede principali; `PredictiveBackHandler` (`enableOnBackInvokedCallback=true`) e swipe da bordo sinistro con anteprima live della schermata precedente.
+- `Components` / `PlaybackEngine` / `AppViewModel`: swipe sulle righe `TrackRow` (destra = `enqueueNext` subito dopo il brano in corso, sinistra = Preferiti) e pull-to-refresh (`RefreshBox`/`Loader`) su Home, Esplora, La tua musica, Preferiti, Cerca e dettagli.

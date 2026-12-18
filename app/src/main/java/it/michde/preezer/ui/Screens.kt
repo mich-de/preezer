@@ -116,33 +116,39 @@ private data class HomeMix(
 @Composable
 private fun HomeScreen(a: Actions) {
     val api = a.vm.api
-    Loader("home", load = {
-        coroutineScope {
-            val chart = async { api.chart() }
-            val genres = async { api.genres() }
-            val radios = async { runCatching { api.radios() }.getOrDefault(emptyList()) }
-            val fresh = async { runCatching { api.freshTracks() }.getOrDefault(emptyList()) }
-            val radioTracks = async {
-                val first = radios.await().firstOrNull() ?: return@async emptyList()
-                runCatching { api.radioTracks(first.id) }.getOrDefault(emptyList())
+    Loader(
+        "home",
+        load = {
+            coroutineScope {
+                val chart = async { api.chart() }
+                val genres = async { api.genres() }
+                val radios = async { runCatching { api.radios() }.getOrDefault(emptyList()) }
+                val fresh = async { runCatching { api.freshTracks() }.getOrDefault(emptyList()) }
+                val radioTracks = async {
+                    val first = radios.await().firstOrNull() ?: return@async emptyList()
+                    runCatching { api.radioTracks(first.id) }.getOrDefault(emptyList())
+                }
+                val recent = async {
+                    runCatching {
+                        val local = a.vm.recentPlayedIds
+                        val ids = (local.ifEmpty { a.vm.client.recentTrackIds() }).take(30)
+                        if (ids.isEmpty()) emptyList() else api.tracksByIds(ids)
+                    }.getOrDefault(emptyList())
+                }
+                HomeData(
+                    chart.await(),
+                    genres.await(),
+                    radios.await(),
+                    recent.await(),
+                    fresh.await(),
+                    radioTracks.await(),
+                )
             }
-            val recent = async {
-                runCatching {
-                    val local = a.vm.recentPlayedIds
-                    val ids = (local.ifEmpty { a.vm.client.recentTrackIds() }).take(30)
-                    if (ids.isEmpty()) emptyList() else api.tracksByIds(ids)
-                }.getOrDefault(emptyList())
-            }
-            HomeData(
-                chart.await(),
-                genres.await(),
-                radios.await(),
-                recent.await(),
-                fresh.await(),
-                radioTracks.await(),
-            )
-        }
-    }) { home ->
+        },
+        onRefreshExtra = {
+            if (a.vm.arl.isNotEmpty()) a.vm.refreshLibraryNow()
+        },
+    ) { home ->
         val (chart, genres, mixes, recent, fresh, radioTracks) = home
         val homeMixes = buildList {
             if (chart.tracks.data.isNotEmpty()) {
@@ -280,8 +286,13 @@ private fun SearchScreen(a: Actions) {
                 Text("Scrivi almeno 2 caratteri", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Load.Loading -> Centered { CircularProgressIndicator() }
-            is Load.Failed -> ErrorMessage(s.message) { vm.onSearchKindChange(vm.searchKind) }
-            is Load.Ready -> SearchResultsView(s.value, vm.searchKind, a)
+            is Load.Failed -> ErrorMessage(s.message) { vm.refreshSearch() }
+            is Load.Ready -> RefreshBox(
+                refreshing = false,
+                onRefresh = { vm.refreshSearch() },
+            ) {
+                SearchResultsView(s.value, vm.searchKind, a)
+            }
         }
     }
 }

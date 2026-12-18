@@ -16,28 +16,38 @@ import androidx.compose.ui.unit.dp
 /** Schermata "Preferiti": brani salvati su Deezer, con mix casuale e lista completa. */
 @Composable
 fun FavoritesScreen(actions: Actions) {
-    Loader("favorites", load = {
-        val ids = actions.vm.favoriteIds.toList()
-        if (ids.isEmpty()) {
-            emptyList()
-        } else {
-            actions.vm.api.tracksByIds(ids).sortedBy { it.title.lowercase() }.take(200)
-        }
-    }) { tracks ->
+    Loader(
+        "favorites",
+        load = {
+            val ids = actions.vm.favoriteIds.toList()
+            if (ids.isEmpty()) {
+                emptyList()
+            } else {
+                actions.vm.api.tracksByIds(ids).sortedBy { it.title.lowercase() }.take(200)
+            }
+        },
+        onRefreshExtra = {
+            if (actions.vm.arl.isNotEmpty()) actions.vm.refreshLibraryNow()
+        },
+    ) { tracks ->
         if (tracks.isEmpty()) {
-            Centered {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        "Nessun preferito ancora",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.ExtraBold,
-                    )
-                    Text(
-                        "Tocca il cuore su un brano per salvarlo qui.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
+            LazyColumn(Modifier.fillMaxSize(), state = rememberLazyListState()) {
+                item {
+                    Centered {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                "Nessun preferito ancora",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                            Text(
+                                "Tocca il cuore o scorri a sinistra su un brano per salvarlo qui.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
+                    }
                 }
             }
             return@Loader

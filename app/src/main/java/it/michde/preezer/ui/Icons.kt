@@ -44,6 +44,7 @@ object Icons {
     val Repeat = icon("M7,7h10v3l4,-4 -4,-4v3H5v6h2v-3zM17,17H7v-3l-4,4 4,4v-3h12v-6h-2v3z")
     val Close = icon("M19,6.41L17.59,5 12,10.59 6.41,5 5,6.41 10.59,12 5,17.59 6.41,19 12,13.41 17.59,19 19,17.59 13.41,12z")
     val Update = icon("M17,1.01L7,1c-1.1,0 -2,0.9 -2,2v18c0,1.1 0.9,2 2,2h10c1.1,0 2,-0.9 2,-2V3c0,-1.1 -0.9,-1.99 -2,-1.99zM17,19H7V5h10v14zM16,13h-3V8h-2v5H8l4,4 4,-4z")
+    val QueueAdd = icon("M14,10H2v2h12v-2zm0,-4H2v2h12V6zm4,8v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zM2,16h8v-2H2v2z")
 
     private fun icon(path: String) = ImageVector.Builder(
         defaultWidth = 24.dp,

@@ -199,6 +199,27 @@ class PlaybackEngine private constructor(context: Context) {
         play(readable, Random.nextInt(readable.size))
     }
 
+    /**
+     * Inserisce [track] subito dopo il brano corrente nella coda (o avvia la riproduzione se vuota).
+     * @return true se il brano è stato aggiunto/avviato.
+     */
+    fun enqueueNext(track: Track): Boolean {
+        if (!track.readable) return false
+        if (queue.isEmpty()) {
+            play(listOf(track), 0)
+            return true
+        }
+        registerTracks(listOf(track))
+        val insertAt = (index + 1).coerceIn(0, queue.size)
+        queue = queue.toMutableList().apply { add(insertAt, track) }
+        if (exo.mediaItemCount > 0) {
+            val exoIndex = (exo.currentMediaItemIndex + 1).coerceIn(0, exo.mediaItemCount)
+            exo.addMediaItem(exoIndex, track.toQueueMediaItem())
+        }
+        persist()
+        return true
+    }
+
     fun toggle() {
         when {
             exo.isPlaying -> exo.pause()

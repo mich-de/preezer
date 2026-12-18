@@ -86,15 +86,19 @@ fun ExploreScreen(actions: Actions) {
             Load.Failed(e.userMessage())
         }
     }
-    Loader("explore", load = {
-        coroutineScope {
-            val chart = async { api.chart() }
-            val genres = async { api.genres() }
-            val radios = async { runCatching { api.radios() }.getOrDefault(emptyList()) }
-            val fresh = async { runCatching { api.freshTracks() }.getOrDefault(emptyList()) }
-            ExploreData(chart.await(), genres.await(), radios.await(), fresh.await())
-        }
-    }) { d ->
+    Loader(
+        "explore",
+        load = {
+            coroutineScope {
+                val chart = async { api.chart() }
+                val genres = async { api.genres() }
+                val radios = async { runCatching { api.radios() }.getOrDefault(emptyList()) }
+                val fresh = async { runCatching { api.freshTracks() }.getOrDefault(emptyList()) }
+                ExploreData(chart.await(), genres.await(), radios.await(), fresh.await())
+            }
+        },
+        onRefreshExtra = { releaseAttempt++ },
+    ) { d ->
         LazyColumn(Modifier.fillMaxSize(), state = rememberLazyListState()) {
             item {
                 FlowHero(

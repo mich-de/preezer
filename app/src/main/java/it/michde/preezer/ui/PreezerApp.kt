@@ -1,8 +1,25 @@
 package it.michde.preezer.ui
 
-import androidx.activity.compose.BackHandler
+import android.content.pm.PackageManager
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -37,6 +54,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -47,15 +65,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.abs
+import kotlinx.coroutines.CancellationException
 
 private data class Tab(val screen: Screen, val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
 
@@ -66,11 +92,17 @@ private val tabs = listOf(
     Tab(Screen.Search, "Cerca", Icons.Search),
 )
 
+private val tabScreens = tabs.map { it.screen }
+
 /** Telefono: barra in basso. Tablet e TV (≥600dp): rail laterale, più comodo con il telecomando. */
 @Composable
 fun PreezerApp(vm: AppViewModel) {
     val context = LocalContext.current
-    val wide = LocalConfiguration.current.screenWidthDp >= 600
+    val config = LocalConfiguration.current
+    val wide = config.screenWidthDp >= 600
+    val isTv = remember(context) { context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) }
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
     val states = rememberSaveableStateHolder()
     val actions = remember(vm) {
         Actions(vm) { type, id ->
@@ -80,10 +112,71 @@ fun PreezerApp(vm: AppViewModel) {
     }
 
     var playerOpen by rememberSaveable { mutableStateOf(false) }
+    var playerBackProgress by remember { mutableFloatStateOf(0f) }
+    var navBackProgress by remember { mutableFloatStateOf(0f) }
 
-    // Tasto indietro: prima chiude il player intero, poi risale la pila di schermate.
-    BackHandler(enabled = playerOpen) { playerOpen = false }
-    BackHandler(enabled = !playerOpen && vm.stack.size > 1) { vm.back() }
+    // Gesto indietro predittivo: prima chiude il player intero con animazione progressiva,
+    // poi risale la pila di schermate mostrando quella sottostante.
+    PredictiveBackHandler(enabled = playerOpen) { progress ->
+        try {
+            progress.collect { event -> playerBackProgress = event.progress }
+            playerBackProgress = 0f
+            playerOpen = false
+        } catch (_: CancellationException) {
+            playerBackProgress = 0f
+        }
+    }
+    PredictiveBackHandler(enabled = !playerOpen && vm.stack.size > 1) { progress ->
+        try {
+            progress.collect { event -> navBackProgress = event.progress }
+            navBackProgress = 0f
+            vm.back()
+        } catch (_: CancellationException) {
+            navBackProgress = 0f
+        }
+    }
+
+    // Pager orizzontale per scorrere con il dito tra le 4 schede principali.
+    val rootTabIndex = tabScreens.indexOf(vm.rootTab)
+    val pagerState = rememberPagerState(initialPage = rootTabIndex.coerceAtLeast(0)) { tabs.size }
+    var syncingTabFromVm by remember { mutableStateOf(false) }
+
+    LaunchedEffect(rootTabIndex) {
+        if (rootTabIndex >= 0 && pagerState.currentPage != rootTabIndex) {
+            syncingTabFromVm = true
+            try {
+                pagerState.animateScrollToPage(rootTabIndex)
+            } finally {
+                syncingTabFromVm = false
+            }
+        }
+    }
+    LaunchedEffect(pagerState.settledPage, syncingTabFromVm) {
+        if (!syncingTabFromVm && vm.stack.size == 1 && vm.current in tabScreens) {
+            val settled = tabScreens[pagerState.settledPage]
+            if (vm.rootTab != settled) vm.selectTab(settled)
+        }
+    }
+
+    val activeTabScreen = if (vm.stack.size == 1 && vm.current in tabScreens) {
+        tabScreens.getOrElse(pagerState.targetPage) { vm.rootTab }
+    } else {
+        vm.rootTab
+    }
+
+    // Swipe da bordo sinistro in-app per tornare indietro dalle schermate di dettaglio.
+    val screenWidthPx = with(density) { config.screenWidthDp.dp.toPx() }.coerceAtLeast(1f)
+    val edgeZonePx = with(density) { 28.dp.toPx() }
+    val edgeBackThresholdPx = (screenWidthPx * 0.26f).coerceAtMost(with(density) { 120.dp.toPx() })
+    var edgeDragPx by remember(vm.current.key) { mutableFloatStateOf(0f) }
+    var isEdgeDragging by remember(vm.current.key) { mutableStateOf(false) }
+    var edgeCrossed by remember(vm.current.key) { mutableStateOf(false) }
+
+    val animEdgeDrag by animateFloatAsState(
+        targetValue = edgeDragPx,
+        animationSpec = if (isEdgeDragging) tween(0) else spring(stiffness = Spring.StiffnessMediumLow),
+        label = "edgeBack",
+    )
 
     val snackState = remember { SnackbarHostState() }
     LaunchedEffect(vm.snack) {
@@ -101,7 +194,7 @@ fun PreezerApp(vm: AppViewModel) {
                     NavigationBar(containerColor = MaterialTheme.colorScheme.background) {
                         tabs.forEach { tab ->
                             NavigationBarItem(
-                                selected = vm.rootTab == tab.screen,
+                                selected = activeTabScreen == tab.screen,
                                 onClick = { vm.selectTab(tab.screen) },
                                 icon = { Icon(tab.icon, contentDescription = null) },
                                 label = { Text(tab.label) },
@@ -136,7 +229,7 @@ fun PreezerApp(vm: AppViewModel) {
                         NavigationRail(windowInsets = WindowInsets(0), containerColor = MaterialTheme.colorScheme.background) {
                             tabs.forEach { tab ->
                                 NavigationRailItem(
-                                    selected = vm.rootTab == tab.screen,
+                                    selected = activeTabScreen == tab.screen,
                                     onClick = { vm.selectTab(tab.screen) },
                                     icon = { Icon(tab.icon, contentDescription = null) },
                                     label = { Text(tab.label) },
@@ -152,18 +245,145 @@ fun PreezerApp(vm: AppViewModel) {
                         }
                     }
                     Column(Modifier.weight(1f).fillMaxSize()) {
-                        TopBar(vm)
+                        TopBar(vm, activeTabScreen)
                         UpdateBanner(vm)
                         Box(Modifier.weight(1f).fillMaxWidth()) {
-                            val screen = vm.current
-                            states.SaveableStateProvider(screen.key) { ScreenContent(screen, actions) }
+                            val currentScreen = vm.current
+                            val onRootTab = vm.stack.size == 1 && currentScreen in tabScreens
+                            val previousScreen = vm.stack.getOrNull(vm.stack.lastIndex - 1)
+                            val backSlidePx = animEdgeDrag + navBackProgress * (screenWidthPx * 0.38f)
+                            val backFraction = (backSlidePx / screenWidthPx).coerceIn(0f, 1f)
+
+                            // Su telefono/tablet il pager resta montato sotto i dettagli: ritorno istantaneo e anteprima live durante lo swipe indietro.
+                            if (!isTv || onRootTab) {
+                                HorizontalPager(
+                                    state = pagerState,
+                                    userScrollEnabled = !isTv && onRootTab,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            if (!onRootTab && previousScreen in tabScreens && backSlidePx > 1f) {
+                                                translationX = -with(density) { 28.dp.toPx() } * (1f - backFraction)
+                                            }
+                                        },
+                                ) { page ->
+                                    val tabScreen = tabs[page].screen
+                                    states.SaveableStateProvider(tabScreen.key) {
+                                        ScreenContent(tabScreen, actions)
+                                    }
+                                }
+                            }
+
+                            if (!onRootTab) {
+                                // Se la schermata precedente è un altro dettaglio (non un tab), mostrala sotto durante lo swipe indietro.
+                                if (previousScreen != null && previousScreen !in tabScreens && backSlidePx > 1f) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer {
+                                                translationX = -with(density) { 28.dp.toPx() } * (1f - backFraction)
+                                            }
+                                            .background(MaterialTheme.colorScheme.background),
+                                    ) {
+                                        states.SaveableStateProvider(previousScreen.key) {
+                                            ScreenContent(previousScreen, actions)
+                                        }
+                                    }
+                                }
+
+                                if (backSlidePx > 1f) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxSize()
+                                            .background(Color.Black.copy(alpha = 0.28f * (1f - backFraction))),
+                                    )
+                                }
+
+                                val detailScale = 1f - (navBackProgress * 0.04f)
+                                val detailCorner = if (backSlidePx > 2f) 20.dp else 0.dp
+                                Surface(
+                                    color = MaterialTheme.colorScheme.background,
+                                    shape = RoundedCornerShape(topStart = detailCorner, bottomStart = detailCorner),
+                                    shadowElevation = if (backSlidePx > 2f) 10.dp else 0.dp,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            translationX = backSlidePx
+                                            scaleX = detailScale
+                                            scaleY = detailScale
+                                        }
+                                        .then(
+                                            if (!isTv && vm.stack.size > 1) {
+                                                Modifier.pointerInput(currentScreen.key, vm.stack.size) {
+                                                    awaitEachGesture {
+                                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                                        if (down.position.x > edgeZonePx) return@awaitEachGesture
+                                                        var overSlop = 0f
+                                                        val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
+                                                            if (over > 0f) {
+                                                                change.consume()
+                                                                overSlop = over
+                                                            }
+                                                        } ?: return@awaitEachGesture
+
+                                                        isEdgeDragging = true
+                                                        edgeCrossed = false
+                                                        edgeDragPx = overSlop.coerceAtLeast(0f)
+
+                                                        val completed = horizontalDrag(drag.id) { change ->
+                                                            val dx = change.positionChange().x
+                                                            change.consume()
+                                                            edgeDragPx = (edgeDragPx + dx).coerceIn(0f, screenWidthPx)
+                                                            val now = edgeDragPx >= edgeBackThresholdPx
+                                                            if (now && !edgeCrossed) {
+                                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            }
+                                                            edgeCrossed = now
+                                                        }
+
+                                                        val finalDrag = edgeDragPx
+                                                        isEdgeDragging = false
+                                                        edgeDragPx = 0f
+                                                        edgeCrossed = false
+                                                        if (completed && finalDrag >= edgeBackThresholdPx) {
+                                                            vm.back()
+                                                        }
+                                                    }
+                                                }
+                                            } else {
+                                                Modifier
+                                            },
+                                        ),
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    listOf(
+                                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                                        Color.Transparent,
+                                                    ),
+                                                ),
+                                            ),
+                                    ) {
+                                        states.SaveableStateProvider(currentScreen.key) {
+                                            ScreenContent(currentScreen, actions)
+                                        }
+                                    }
+                                }
+                            }
                         }
                         MiniPlayer(vm, actions, onExpand = { playerOpen = true })
                     }
                 }
             }
         }
-        if (playerOpen && vm.player.current != null) {
+        AnimatedVisibility(
+            visible = playerOpen && vm.player.current != null,
+            enter = slideInVertically(initialOffsetY = { it / 3 }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it / 3 }) + fadeOut(),
+        ) {
             PlayerScreen(
                 vm = vm,
                 onCollapse = { playerOpen = false },
@@ -176,6 +396,7 @@ fun PreezerApp(vm: AppViewModel) {
                     playerOpen = false
                     vm.open(Screen.ArtistDetail(artist.id, artist.name))
                 },
+                backProgress = playerBackProgress,
             )
         }
     }
@@ -268,8 +489,9 @@ private fun CrashDialog(log: String, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun TopBar(vm: AppViewModel) {
-    val title = when (val s = vm.current) {
+private fun TopBar(vm: AppViewModel, activeTabScreen: Screen) {
+    val activeScreen = if (vm.stack.size == 1 && vm.current in tabScreens) activeTabScreen else vm.current
+    val title = when (val s = activeScreen) {
         Screen.Home -> "Preezer"
         Screen.Search -> "Cerca"
         Screen.Settings -> "Impostazioni"
@@ -299,29 +521,114 @@ private fun TopBar(vm: AppViewModel) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
         )
-        if (vm.current != Screen.Search) {
+        if (activeScreen != Screen.Search) {
             IconButton(onClick = { vm.selectTab(Screen.Search) }) {
                 Icon(Icons.Search, contentDescription = "Cerca")
             }
         }
-        IconButton(onClick = { vm.selectTab(Screen.Settings) }) {
+        IconButton(onClick = { if (vm.current != Screen.Settings) vm.open(Screen.Settings) }) {
             Icon(Icons.Settings, contentDescription = "Impostazioni")
         }
     }
 }
 
 /** Mini player in stile Deezer: pillola viola flottante, play a sinistra, cuore e frecce a destra.
- *  Tocca il testo/la pillola per aprire il player completo. */
+ *  Tocca o scorri verso l'alto per aprire il player completo; scorri a sinistra/destra per cambiare brano. */
 @Composable
 private fun MiniPlayer(vm: AppViewModel, actions: Actions, onExpand: () -> Unit) {
     val player = vm.player
     val track = player.current ?: return
     val favorite = track.id in vm.favoriteIds
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val upThreshold = with(density) { 36.dp.toPx() }
+    val skipThreshold = with(density) { 56.dp.toPx() }
+    val maxHoriz = with(density) { 110.dp.toPx() }
+    val maxUp = with(density) { 36.dp.toPx() }
+
+    var dragX by remember(track.id) { mutableStateOf(0f) }
+    var dragY by remember(track.id) { mutableStateOf(0f) }
+    var axis by remember(track.id) { mutableStateOf(0) } // 0 = nessuno, 1 = orizzontale, 2 = verticale
+    var dragging by remember(track.id) { mutableStateOf(false) }
+    var crossed by remember(track.id) { mutableStateOf(false) }
+
+    val animX by animateFloatAsState(
+        targetValue = dragX,
+        animationSpec = if (dragging) tween(0) else spring(stiffness = Spring.StiffnessMedium),
+        label = "miniX",
+    )
+    val animY by animateFloatAsState(
+        targetValue = dragY,
+        animationSpec = if (dragging) tween(0) else spring(stiffness = Spring.StiffnessMedium),
+        label = "miniY",
+    )
+
     Surface(
         onClick = onExpand,
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .graphicsLayer {
+                translationX = animX
+                translationY = animY
+            }
+            .pointerInput(track.id, onExpand) {
+                detectDragGestures(
+                    onDragStart = {
+                        dragging = true
+                        axis = 0
+                        crossed = false
+                    },
+                    onDrag = { change, amount ->
+                        if (axis == 0) {
+                            axis = if (abs(amount.x) >= abs(amount.y)) 1 else 2
+                        }
+                        change.consume()
+                        if (axis == 1) {
+                            dragX = (dragX + amount.x).coerceIn(-maxHoriz, maxHoriz)
+                            val now = abs(dragX) >= skipThreshold
+                            if (now && !crossed) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            crossed = now
+                        } else {
+                            dragY = (dragY + amount.y).coerceIn(-maxUp, 0f)
+                            val now = -dragY >= upThreshold * 0.85f
+                            if (now && !crossed) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            crossed = now
+                        }
+                    },
+                    onDragEnd = {
+                        dragging = false
+                        val fx = dragX
+                        val fy = dragY
+                        val usedAxis = axis
+                        dragX = 0f
+                        dragY = 0f
+                        axis = 0
+                        crossed = false
+                        if (usedAxis == 1) {
+                            when {
+                                fx <= -skipThreshold -> player.next()
+                                fx >= skipThreshold -> player.previous()
+                            }
+                        } else if (usedAxis == 2 && -fy >= upThreshold * 0.85f) {
+                            onExpand()
+                        }
+                    },
+                    onDragCancel = {
+                        dragging = false
+                        dragX = 0f
+                        dragY = 0f
+                        axis = 0
+                        crossed = false
+                    },
+                )
+            },
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) {
             IconButton(onClick = player::toggle) {

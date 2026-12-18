@@ -689,32 +689,54 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * all'account in background: cambiare ARL non fa perdere i cuori.
      */
     private fun refreshLibrary() {
-        viewModelScope.launch {
-            val serverFavorites = runCatching { client.favoriteTrackIds().toSet() }
-            serverFavorites.onSuccess { server ->
-                val local = userStore.favorites()
-                val merged = server + local
-                favoriteIds = merged
-                userStore.saveFavorites(merged)
-                val missing = local - server
-                if (missing.isNotEmpty()) {
-                    val sem = Semaphore(4)
-                    coroutineScope {
-                        missing.map { id ->
-                            async {
-                                sem.withPermit { runCatching { client.favoriteSongAdd(id) } }
-                            }
-                        }.awaitAll()
-                    }
+        viewModelScope.launch { refreshLibraryNow() }
+    }
+
+    /** Sincronizza preferiti e cronologia con Deezer (usato anche dal pull-to-refresh). */
+    suspend fun refreshLibraryNow() {
+        val serverFavorites = runCatching { client.favoriteTrackIds().toSet() }
+        serverFavorites.onSuccess { server ->
+            val local = userStore.favorites()
+            val merged = server + local
+            favoriteIds = merged
+            userStore.saveFavorites(merged)
+            val missing = local - server
+            if (missing.isNotEmpty()) {
+                val sem = Semaphore(4)
+                coroutineScope {
+                    missing.map { id ->
+                        async {
+                            sem.withPermit { runCatching { client.favoriteSongAdd(id) } }
+                        }
+                    }.awaitAll()
                 }
             }
-            val serverRecent = runCatching { client.recentTrackIds() }
-            serverRecent.onSuccess { server ->
-                val merged = (server + userStore.recent()).distinct().take(50)
-                recentPlayedIds = merged
-                userStore.saveRecent(merged)
-            }
         }
+        val serverRecent = runCatching { client.recentTrackIds() }
+        serverRecent.onSuccess { server ->
+            val merged = (server + userStore.recent()).distinct().take(50)
+            recentPlayedIds = merged
+            userStore.saveRecent(merged)
+        }
+    }
+
+    /** Inserisce il brano subito dopo quello in riproduzione (gesture swipe su riga brano). */
+    fun enqueueNext(track: Track) {
+        val emptyBefore = player.queue.isEmpty()
+        if (player.enqueueNext(track)) {
+            snack = if (emptyBefore) {
+                "Riproduzione di «${track.displayTitle}»"
+            } else {
+                "In coda: «${track.displayTitle}»"
+            }
+        } else {
+            snack = "Brano non disponibile"
+        }
+    }
+
+    /** Ricarica le liste importate salvate localmente. */
+    fun reloadImports() {
+        importedLists = importStore.load()
     }
 
     /** Aggiunge/rimuove il brano dai preferiti Deezer (ottimistico, revert + snackbar su errore). */
@@ -901,6 +923,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onSearchKindChange(kind: SearchKind) {
         searchKind = kind
+        runSearch(debounceMs = 0)
+    }
+
+    fun refreshSearch() {
         runSearch(debounceMs = 0)
     }
 

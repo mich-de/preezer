@@ -28,11 +28,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 
 /** "La tua musica": playlist YouTube Music importate, I miei Shazam, preferiti Deezer. */
 @Composable
@@ -52,6 +54,25 @@ fun LibraryScreen(actions: Actions) {
         }
     }
 
+    var refreshing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    RefreshBox(
+        refreshing = refreshing,
+        onRefresh = {
+            if (!refreshing) {
+                refreshing = true
+                scope.launch {
+                    try {
+                        if (vm.arl.isNotEmpty()) vm.refreshLibraryNow()
+                        vm.reloadImports()
+                    } finally {
+                        refreshing = false
+                    }
+                }
+            }
+        },
+    ) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), state = rememberLazyListState()) {
         item {
             Text(
@@ -246,6 +267,7 @@ fun LibraryScreen(actions: Actions) {
             }
             Spacer(Modifier.height(24.dp))
         }
+    }
     }
 }
 
