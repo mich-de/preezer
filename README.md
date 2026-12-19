@@ -88,3 +88,8 @@ This project talks to Deezer's public and private (gw-light) APIs for personal, 
 ## Android Auto (1.8.1)
 
 - Fix schermo in caricamento continuo con audio in riproduzione: copertine leggere (250px) in auto, risposte browse con timeout e fallback, lunghezza stream reale e buffer di riproduzione più corti.
+
+## Login YouTube Music / Shazam (1.8.2)
+
+- YouTube Music: sync con token OAuth senza parametro `key` Innertube (con Bearer causava rifiuto e sync vuota con accesso attivo), rinnovo forzato e ritentativo su 401/403, errori veri per sezione mostrati in app.
+- Shazam con Google: scambio Firebase provando prima access_token poi id_token (l'id_token del client TV ha audience non riconosciuta dal Firebase Shazam); niente nuovo codice in automatico se rifiutato, messaggio con causa e via email guidata.

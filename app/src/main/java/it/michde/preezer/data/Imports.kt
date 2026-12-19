@@ -151,10 +151,12 @@ class YtMusicClient(private val cookie: String = "", private val bearer: String 
         Regex("""(?:^|;\s*)(?:__Secure-3PAPISID|SAPISID)=([^;]+)""").find(cookie)?.groupValues?.get(1)
 
     private suspend fun browse(browseId: String): JsonElement = withContext(Dispatchers.IO) {
-        val body = """{"context":{"client":{"clientName":"WEB_REMIX","clientVersion":"1.20241202.01.00","hl":"it","gl":"IT"}},"browseId":"$browseId"}"""
+        val body = """{"context":{"client":{"clientName":"WEB_REMIX","clientVersion":"1.20251201.01.00","hl":"it","gl":"IT"},"user":{"lockedSafetyMode":false}},"browseId":"$browseId"}"""
+        // Con Bearer OAuth niente parametro key: key+Bearer fa rifiutare la
+        // richiesta (400/403) e la sync tornava vuota con accesso attivo.
         val url = URL(
-            "https://music.youtube.com/youtubei/v1/browse" +
-                "?key=AIzaSyC9XL3ZjWddXya6X74dJoCTL-WEYFDNX30&prettyPrint=false",
+            "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false" +
+                if (bearer.isBlank()) "&key=AIzaSyC9XL3ZjWddXya6X74dJoCTL-WEYFDNX30" else "",
         )
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -168,6 +170,7 @@ class YtMusicClient(private val cookie: String = "", private val bearer: String 
             if (bearer.isNotBlank()) {
                 // Accesso con codice dispositivo: token OAuth, niente cookie.
                 setRequestProperty("Authorization", "Bearer $bearer")
+                setRequestProperty("X-Goog-Request-Time", (System.currentTimeMillis() / 1000).toString())
             } else if (cookie.isNotBlank()) {
                 setRequestProperty("Cookie", cookie)
             }
@@ -184,10 +187,17 @@ class YtMusicClient(private val cookie: String = "", private val bearer: String 
         val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
             ?.bufferedReader()?.readText().orEmpty()
         if (code !in 200..299) {
+            // Causa vera dal server (status/message), mai token nei messaggi.
+            val err = runCatching {
+                val e = json.parseToJsonElement(text).jsonObject["error"]?.jsonObject
+                listOfNotNull(
+                    e?.get("status")?.jsonPrimitive?.contentOrNull,
+                    e?.get("message")?.jsonPrimitive?.contentOrNull?.take(120),
+                ).joinToString(": ")
+            }.getOrDefault("")
             throw IOException(
-                if (code == 401 || code == 403) {
-                    "YouTube Music: accesso non valido o scaduto, rifai l'accesso"
-                } else "YouTube Music: errore $code",
+                "YouTube Music: errore $code" + if (err.isBlank()) "" else " ($err)" +
+                    if (code == 401 || code == 403) " — accesso da rinnovare" else "",
             )
         }
         runCatching { json.parseToJsonElement(text) }
@@ -198,7 +208,10 @@ class YtMusicClient(private val cookie: String = "", private val bearer: String 
         val root = browse(if (playlistId.startsWith("VL")) playlistId else "VL$playlistId")
         val songs = parseSongs(root)
         if (songs.isEmpty()) {
-            throw IOException("Playlist vuota o non accessibile: controlla che sia pubblica o non in elenco")
+            throw IOException(
+                "YouTube Music ha risposto ma nessun brano leggibile in questa playlist " +
+                    "(vuota, privata o formato cambiato): non è un problema di accesso",
+            )
         }
         return ImportedList(
             id = "yt:$playlistId",
@@ -209,18 +222,38 @@ class YtMusicClient(private val cookie: String = "", private val bearer: String 
     }
 
     suspend fun libraryPlaylists(): List<YtPlaylistRef> {
-        val root = browse("FEmusic_liked_playlists")
-        val out = mutableListOf<YtPlaylistRef>()
-        walk(root) { obj ->
-            obj["musicTwoRowItemRenderer"]?.jsonObject?.let { r ->
-                val browseId = findString(r, "browseId")
-                val title = runsText(r["title"]) ?: simpleText(r["title"])
-                if (browseId != null && browseId.startsWith("VL") && !title.isNullOrBlank()) {
-                    out += YtPlaylistRef(browseId.removePrefix("VL"), title)
-                }
+        var lastError: Exception? = null
+        for (browseId in listOf("FEmusic_liked_playlists", "FEmusic_library_landing")) {
+            try {
+                val refs = parsePlaylistRefs(browse(browseId))
+                if (refs.isNotEmpty()) return refs
+            } catch (e: Exception) {
+                lastError = e
             }
         }
-        return out.distinctBy { it.id }
+        // Risposta valida ma zero playlist: libreria vuota, non accesso scaduto.
+        if (lastError != null) throw lastError
+        return emptyList()
+    }
+
+    private fun parsePlaylistRefs(root: JsonElement): List<YtPlaylistRef> {
+            val out = mutableListOf<YtPlaylistRef>()
+            walk(root) { obj ->
+                for (key in listOf("musicTwoRowItemRenderer", "musicResponsiveListItemRenderer")) {
+                    (obj[key] as? JsonObject)?.let { r ->
+                        val browseId = findString(r, "browseId")
+                        val cols = r["flexColumns"] as? JsonArray
+                        val colTitle = (cols?.getOrNull(0) as? JsonObject)
+                            ?.get("musicResponsiveListItemFlexColumnRenderer")?.jsonObject
+                            ?.let { runsText(it["text"]) }
+                        val title = runsText(r["title"]) ?: simpleText(r["title"]) ?: colTitle
+                        if (browseId != null && browseId.startsWith("VL") && !title.isNullOrBlank()) {
+                            out += YtPlaylistRef(browseId.removePrefix("VL"), title)
+                        }
+                    }
+                }
+            }
+            return out.distinctBy { it.id }
     }
 
     suspend fun likedSongs(): ImportedList = playlist("LM").copy(
@@ -304,6 +337,15 @@ class YtMusicClient(private val cookie: String = "", private val bearer: String 
                         ImportParse.cleanTitle(title),
                         ImportParse.cleanArtist(artist),
                         sourceId = videoId,
+                    )
+                }
+                (obj["playlistPanelVideoRenderer"] as? JsonObject)?.let { r ->
+                    val title = runsText(r["title"]) ?: simpleText(r["title"]) ?: return@let
+                    val artist = runsText(r["longBylineText"]) ?: runsText(r["shortBylineText"]).orEmpty()
+                    out += ImportedSong(
+                        ImportParse.cleanTitle(title),
+                        ImportParse.cleanArtist(artist.substringBefore("•").trim()),
+                        sourceId = r["videoId"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                     )
                 }
                 (obj["playlistVideoRenderer"] as? JsonObject)?.let { r ->

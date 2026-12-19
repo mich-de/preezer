@@ -2,6 +2,7 @@ package it.michde.preezer.data
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ImportParseTest {
@@ -60,5 +61,21 @@ class ImportParseTest {
         val plain = """{"tags":[{"title":"Song","subtitle":"Artist","key":"42"}]}"""
         val b = ShazamAuth.parseLibraryJson(plain)
         assertEquals(1, b.size); assertEquals("Artist", b[0].artist)
+    }
+
+    @Test fun shazamGoogleErrorCausaVera() {
+        val m = ShazamAuth.shazamGoogleError(400, "INVALID_IDP_RESPONSE : audience mismatch")
+        assertTrue(m.contains("400")); assertTrue(m.contains("Accedi con email"))
+        val m2 = ShazamAuth.shazamGoogleError(400, "OPERATION_NOT_ALLOWED")
+        assertTrue(m2.contains("disattivato"))
+    }
+
+    @Test fun innertubePanelSongs() {
+        val json = kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"a":{"playlistPanelVideoRenderer":{"title":{"runs":[{"text":"Titolo"}]},
+              "longBylineText":{"runs":[{"text":"Artista • Album"}]},"videoId":"v9"}}}""",
+        )
+        val songs = YtMusicClient.parseSongs(json)
+        assertEquals(1, songs.size); assertEquals("Artista", songs[0].artist)
     }
 }

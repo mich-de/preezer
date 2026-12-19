@@ -261,11 +261,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Client YT Music: token OAuth (codice dispositivo) preferito, cookie come ripiego. */
-    private suspend fun ytClient(): YtMusicClient {
+    private suspend fun ytClient(forceRefresh: Boolean = false): YtMusicClient {
         var access = prefs.getString("yt_access", "").orEmpty()
         val refresh = prefs.getString("yt_refresh", "").orEmpty()
         val expires = prefs.getLong("yt_expires", 0L)
-        if (refresh.isNotBlank() && (access.isBlank() || System.currentTimeMillis() > expires - 60_000)) {
+        if (refresh.isNotBlank() &&
+            (forceRefresh || access.isBlank() || System.currentTimeMillis() > expires - 60_000)
+        ) {
             val t = YtOAuth.refresh(refresh)
             access = t.access
             prefs.edit().putString("yt_access", t.access).putString("yt_refresh", t.refresh)
@@ -299,7 +301,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     snack = runCatching { syncShazamInternal() }
                         .getOrElse { it.message ?: "Accesso Shazam riuscito" }
                 }
-                .onFailure { startGoogleLogin("shazam") }
+                // Niente nuovo codice in automatico: se Shazam rifiuta il
+                // token, un altro codice darebbe lo stesso rifiuto (loop).
+                .onFailure { snack = it.message ?: "Accesso Shazam non riuscito" }
         }
     }
 
@@ -483,23 +487,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun syncYt() = importJob {
         if (!ytConnected) throw IllegalStateException("Prima accedi a YouTube Music")
-        val client = ytClient()
-        val lists = mutableListOf<ImportedList>()
-        val errors = mutableListOf<String>()
-        runCatching { client.likedSongs() }.onSuccess { lists += it }
-            .onFailure { errors += "piaciuti" }
-        runCatching { client.history() }.onSuccess { lists += it }
-            .onFailure { errors += "cronologia" }
-        val refs = runCatching { client.libraryPlaylists() }.getOrDefault(emptyList())
-        for (ref in refs.take(15)) {
-            if (ref.id == "LM") continue
-            runCatching { client.playlist(ref.id) }
-                .onSuccess { lists += it.copy(title = ref.title.ifBlank { it.title }) }
-                .onFailure { errors += ref.title }
+        var result = syncYtInternal(ytClient())
+        // Token rifiutato ma non ancora scaduto a orologio: rinnovo forzato
+        // e un solo ritentativo, poi errore con causa vera.
+        val authFailed = result.first.isEmpty() &&
+            result.second.any { "401" in it || "403" in it || "rinnovare" in it }
+        if (authFailed && prefs.getString("yt_refresh", "").orEmpty().isNotBlank()) {
+            result = syncYtInternal(ytClient(forceRefresh = true))
         }
+        val (lists, errors) = result
         if (lists.isEmpty()) {
             throw IllegalStateException(
-                "Nessuna lista letta da YouTube Music: accesso scaduto o bloccato, rifai l'accesso",
+                "Nessuna lista letta da YouTube Music. Causa: " +
+                    (errors.firstOrNull() ?: "libreria vuota sul tuo account") +
+                    ". Se l'accesso risulta attivo, tocca «Rimuovi accesso» e rifallo con codice",
             )
         }
         val matched = lists.map { it.copy(songs = matchSongs(it.songs)) }
@@ -508,6 +509,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val ok = matched.sumOf { it.matched }
         "YouTube Music: ${matched.size} liste, $ok/$total brani abbinati" +
             if (errors.isEmpty()) "" else " (non lette: ${errors.distinct().joinToString()})"
+    }
+
+    /** @return liste lette + errori veri per sezione (mai ingoiati in silenzio). */
+    private suspend fun syncYtInternal(
+        client: YtMusicClient,
+    ): Pair<List<ImportedList>, List<String>> {
+        val lists = mutableListOf<ImportedList>()
+        val errors = mutableListOf<String>()
+        runCatching { client.likedSongs() }.onSuccess { lists += it }
+            .onFailure { errors += "piaciuti: ${it.message}" }
+        runCatching { client.history() }.onSuccess { lists += it }
+            .onFailure { errors += "cronologia: ${it.message}" }
+        val refs = runCatching { client.libraryPlaylists() }
+            .onFailure { errors += "playlist: ${it.message}" }
+            .getOrDefault(emptyList())
+        for (ref in refs.take(15)) {
+            if (ref.id == "LM") continue
+            runCatching { client.playlist(ref.id) }
+                .onSuccess { lists += it.copy(title = ref.title.ifBlank { it.title }) }
+                .onFailure { errors += "«${ref.title}»: ${it.message}" }
+        }
+        return lists to errors
     }
 
     fun importShazamText(text: String) = importJob {

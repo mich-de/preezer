@@ -175,8 +175,14 @@ object YtOAuth {
             "application/x-www-form-urlencoded",
         )
         val j = parseJson(text)
-        val access = j.str("access_token")
-            ?: throw IOException("Accesso YouTube Music scaduto: rifai l'accesso con codice")
+        val access = j.str("access_token") ?: throw IOException(
+            when (j.str("error")) {
+                "invalid_grant" -> "Accesso YouTube Music revocato o scaduto (invalid_grant): " +
+                    "tocca «Rimuovi accesso» e rifai l'accesso con codice"
+                else -> "Rinnovo accesso YouTube Music fallito (errore $code" +
+                    (j.str("error")?.let { ", $it" } ?: "") + "): riprova, se persiste rifai l'accesso"
+            },
+        )
         val expiresIn = j["expires_in"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 3600
         return Tokens(access, j.str("refresh_token") ?: refreshToken,
             System.currentTimeMillis() + expiresIn * 1000)
@@ -224,7 +230,7 @@ object ShazamAuth {
                     "entrato con Google, usa qui sopra «Accedi a Shazam con Google». " +
                     "Altrimenti controlla in Shazam: Impostazioni > account, e usa quella email"
             } else {
-                "Shazam: email non inviata. Se nell'app Shazam sei entrato con Google, " +
+                "Shazam: email non inviata (${detail.take(60)}). Se nell'app Shazam sei entrato con Google, " +
                     "usa «Accedi a Shazam con Google»; altrimenti controlla in Shazam " +
                     "(Impostazioni > account) con che email sei entrato"
             },
@@ -251,27 +257,55 @@ object ShazamAuth {
      * per lui il login email non trova nessun account.
      */
     suspend fun signInWithGoogle(accessToken: String, idToken: String): Session {
-        val postBody = when {
-            idToken.isNotBlank() -> "id_token=$idToken&providerId=google.com"
-            accessToken.isNotBlank() -> "access_token=$accessToken&providerId=google.com"
-            else -> throw IOException("Prima approva il codice Google")
+        if (accessToken.isBlank() && idToken.isBlank()) throw IOException("Prima approva il codice Google")
+        // Prima access_token, poi id_token: Firebase verifica entrambi lato
+        // Google, ma l'id_token del client TV ha audience non registrata nel
+        // progetto Firebase di Shazam e viene rifiutato (400). L'access_token
+        // ha una verifica diversa e può passare.
+        val attempts = listOfNotNull(
+            accessToken.takeIf { it.isNotBlank() }?.let { "access_token=$it&providerId=google.com" },
+            idToken.takeIf { it.isNotBlank() }?.let { "id_token=$it&providerId=google.com" },
+        )
+        var lastCode = 0
+        var lastDetail = ""
+        for (postBody in attempts) {
+            val (code, resp) = httpPost(
+                "https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=$FIREBASE_API_KEY",
+                """{"postBody":${jsonString(postBody)},"requestUri":"https://www.shazam.com/privacy",""" +
+                    """"returnSecureToken":true,"returnIdpCredential":true}""",
+                "application/json",
+            )
+            val j = parseJson(resp)
+            j.str("idToken")?.let { token ->
+                return Session(
+                    token, j.str("refreshToken").orEmpty(), j.str("localId").orEmpty(),
+                    j.str("email").orEmpty(),
+                )
+            }
+            lastCode = code
+            lastDetail = (j["error"] as? JsonObject)?.str("message").orEmpty()
+            if (lastDetail.contains("OPERATION_NOT_ALLOWED")) break
         }
-        val (code, resp) = httpPost(
-            "https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=$FIREBASE_API_KEY",
-            """{"postBody":${jsonString(postBody)},"requestUri":"https://www.shazam.com/privacy",""" +
-                """"returnSecureToken":true,"returnIdpCredential":true}""",
-            "application/json",
-        )
-        val j = parseJson(resp)
-        val token = j.str("idToken") ?: throw IOException(
-            "Shazam non ha accettato l'accesso Google (errore $code). " +
-                "Controlla in Shazam (Impostazioni > account) con che account sei entrato: " +
-                "se è un'email diversa, usa «Accedi con email» con quella",
-        )
-        return Session(
-            token, j.str("refreshToken").orEmpty(), j.str("localId").orEmpty(),
-            j.str("email").orEmpty(),
-        )
+        throw IOException(shazamGoogleError(lastCode, lastDetail))
+    }
+
+    /** Messaggio con causa vera Firebase, senza token. */
+    fun shazamGoogleError(code: Int, detail: String): String = when {
+        detail.contains("OPERATION_NOT_ALLOWED") ->
+            "Shazam ha disattivato l'accesso Google da app terze (errore $code): " +
+                "usa «Accedi con email» con l'email dell'account Shazam"
+        detail.contains("INVALID_IDP_RESPONSE") || detail.contains("audience", true) ->
+            "Shazam rifiuta il token Google ottenuto col codice (errore $code: " +
+                "il suo sistema non riconosce questo tipo di accesso Google). " +
+                "Usa «Accedi con email»: metti l'email con cui sei entrato in Shazam " +
+                "(controlla in Shazam: Impostazioni > account); se è il tuo Gmail, " +
+                "metti quello e apri il link che ti arriva"
+        detail.isNotBlank() ->
+            "Accesso Shazam con Google non riuscito (errore $code: ${detail.take(100)}). " +
+                "Prova «Accedi con email» con l'email dell'account Shazam"
+        else ->
+            "Accesso Shazam con Google non riuscito (errore $code). " +
+                "Prova «Accedi con email» con l'email dell'account Shazam"
     }
 
     private fun jsonString(s: String): String =
