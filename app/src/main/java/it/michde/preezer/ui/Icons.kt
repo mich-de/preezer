@@ -2,6 +2,8 @@ package it.michde.preezer.ui
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.dp
@@ -10,6 +12,13 @@ import androidx.compose.ui.unit.dp
 object Icons {
     val Play = icon("M8,5v14l11,-7z")
     val Pause = icon("M6,19h4V5H6v14zM14,5v14h4V5h-4z")
+    val PauseRounded = icon(
+        "M8,19c1.1,0 2,-0.9 2,-2V7c0,-1.1 -0.9,-2 -2,-2s-2,0.9 -2,2v10c0,1.1 0.9,2 2,2z" +
+            "M16,5c-1.1,0 -2,0.9 -2,2v10c0,1.1 0.9,2 2,2s2,-0.9 2,-2V7c0,-1.1 -0.9,-2 -2,-2z",
+    )
+    val PlayRounded = icon(
+        "M8,6.82v10.36c0,0.79 0.87,1.27 1.54,0.84l8.14,-5.18c0.62,-0.39 0.62,-1.29 0,-1.69L9.54,5.98C8.87,5.55 8,6.03 8,6.82z",
+    )
     val Next = icon("M6,18l8.5,-6L6,6v12zM16,6v12h2V6h-2z")
     val Previous = icon("M6,6h2v12H6zM9.5,12l8.5,6V6z")
     val Home = icon("M10,20v-6h4v6h5v-8h3L12,3 2,12h3v8z")
@@ -46,10 +55,47 @@ object Icons {
     val Update = icon("M17,1.01L7,1c-1.1,0 -2,0.9 -2,2v18c0,1.1 0.9,2 2,2h10c1.1,0 2,-0.9 2,-2V3c0,-1.1 -0.9,-1.99 -2,-1.99zM17,19H7V5h10v14zM16,13h-3V8h-2v5H8l4,4 4,-4z")
     val QueueAdd = icon("M14,10H2v2h12v-2zm0,-4H2v2h12V6zm4,8v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zM2,16h8v-2H2v2z")
 
+    // Icone a tratto sottile arrotondato per il player vinile.
+    val ChevronDownThin = strokeIcon("M6,9l6,6 6,-6", 2.0f)
+    val HeartOutline = strokeIcon(
+        "M12,20.5l-1.35,-1.23C5.6,14.68 2.5,11.86 2.5,8.4 2.5,5.58 4.72,3.4 7.5,3.4c1.6,0 3.14,0.75 4.5,2.08" +
+            "C13.36,4.15 14.9,3.4 16.5,3.4 19.28,3.4 21.5,5.58 21.5,8.4c0,3.46 -3.1,6.28 -8.15,10.87L12,20.5z",
+        1.85f,
+    )
+    val DownloadThin = strokeIcon(
+        "M12,4v10M8,10.5l4,4 4,-4M5,16.5v1.5c0,1.1 0.9,2 2,2h10c1.1,0 2,-0.9 2,-2v-1.5",
+        1.85f,
+    )
+    val OpenExternalThin = strokeIcon(
+        "M14,4h6v6M20,4l-8.5,8.5M18,13.5v4.5c0,1.1 -0.9,2 -2,2H6c-1.1,0 -2,-0.9 -2,-2V8c0,-1.1 0.9,-2 2,-2h4.5",
+        1.85f,
+    )
+    val RepeatThin = strokeIcon(
+        "M17,4l3,3 -3,3M4,11V9c0,-1.1 0.9,-2 2,-2h14M7,20l-3,-3 3,-3M20,13v2c0,1.1 -0.9,2 -2,2H4",
+        1.8f,
+    )
+    val ShuffleThin = strokeIcon(
+        "M16,4h4v4M4,20L20,4M20,16v4h-4M14.5,14.5L20,20M4,4l5.5,5.5",
+        1.8f,
+    )
+
     private fun icon(path: String) = ImageVector.Builder(
         defaultWidth = 24.dp,
         defaultHeight = 24.dp,
         viewportWidth = 24f,
         viewportHeight = 24f,
     ).addPath(pathData = addPathNodes(path), fill = SolidColor(Color.Black)).build()
+
+    private fun strokeIcon(path: String, width: Float = 1.85f) = ImageVector.Builder(
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).addPath(
+        pathData = addPathNodes(path),
+        stroke = SolidColor(Color.Black),
+        strokeLineWidth = width,
+        strokeLineCap = StrokeCap.Round,
+        strokeLineJoin = StrokeJoin.Round,
+    ).build()
 }

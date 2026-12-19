@@ -7,6 +7,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -19,7 +20,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,8 +34,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -52,23 +49,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,13 +68,21 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
+import it.michde.preezer.R
 import it.michde.preezer.data.Artist
 import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.sin
 import kotlinx.coroutines.delay
 
-/** Player a schermo intero con giradischi Picture-Disc: copertina su tutto il vinile rotante e braccetto animato. */
+private val NeonPurple = Color(0xFFA03EFF)
+private val NeonPurpleBright = Color(0xFFB45CFF)
+private val MutedLabel = Color(0xFFA39BB5)
+
+// Coordinate calibrate sul PNG 3D `vinyl_tonearm.png` (563x768, centro esatto del perno cardanico).
+private const val TONEARM_ASPECT = 563f / 768f
+private const val TONEARM_PIVOT_X = 0.7244f
+private const val TONEARM_PIVOT_Y = 0.2760f
+
+/** Player a schermo intero fotorealistico con vinile Picture-Disc rotante e braccetto 3D animato. */
 @Composable
 fun PlayerScreen(
     vm: AppViewModel,
@@ -114,7 +114,7 @@ fun PlayerScreen(
     val spinning = vm.player.isPlaying && !vm.player.isBuffering
     val spinFactor by animateFloatAsState(
         targetValue = if (spinning) 1f else 0f,
-        animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
         label = "vinylSpinFactor",
     )
     LaunchedEffect(spinFactor > 0.001f, track.id) {
@@ -124,7 +124,6 @@ fun PlayerScreen(
             val now = withFrameNanos { it }
             val dtSec = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.1f)
             lastNanos = now
-            // ~24°/s: fluido e leggibile come picture-disc in vinile.
             discAngle = (discAngle + dtSec * 24f * spinFactor) % 360f
         }
     }
@@ -168,8 +167,8 @@ fun PlayerScreen(
         else -> 0f
     }
 
-    // Angolo del braccetto: 0° = puntina sul solco esterno-medio (+ leggero avanzamento verso il centro), -25° = a riposo fuori dal disco.
-    val armTargetDeg = if (vm.player.isPlaying) (trackProgress * 6.5f) else -25f
+    // Braccetto 3D: -12° sul solco esterno-medio che avanza dolcemente fino a -3.5° verso fine brano; -35° parcheggiato fuori dal vinile in pausa.
+    val armTargetDeg = if (vm.player.isPlaying) (-12.0f + trackProgress * 8.5f) else -35.0f
     val armAngle by animateFloatAsState(
         targetValue = armTargetDeg,
         animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessLow),
@@ -181,8 +180,9 @@ fun PlayerScreen(
     val sheetScale = 1f - (backProgress * 0.06f)
     val favorite = track.id in vm.favoriteIds
     val downloaded = track.id in vm.downloadedIds
+    val downloading = track.id in vm.downloadingIds
 
-    Column(
+    Box(
         Modifier
             .fillMaxSize()
             .graphicsLayer {
@@ -191,13 +191,14 @@ fun PlayerScreen(
                 scaleY = sheetScale
             }
             .clip(RoundedCornerShape(topStart = sheetCorner, topEnd = sheetCorner))
-            .background(Color(0xFF0F0B16))
+            .background(Color(0xFF0A0612))
             .background(
                 Brush.verticalGradient(
-                    listOf(
-                        Color(0xFF2D1350),
-                        Color(0xFF170D29),
-                        Color(0xFF0F0B16),
+                    colorStops = arrayOf(
+                        0.00f to Color(0xFF231040),
+                        0.42f to Color(0xFF1A0B31),
+                        0.78f to Color(0xFF0F071C),
+                        1.00f to Color(0xFF090510),
                     ),
                 ),
             )
@@ -221,799 +222,599 @@ fun PlayerScreen(
                         dismissDrag = 0f
                     },
                 )
-            }
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(horizontal = 24.dp, vertical = 10.dp),
+            },
     ) {
-        // Pillola superiore: indica visivamente che il player si può trascinare verso il basso.
-        Box(
-            Modifier
-                .align(Alignment.CenterHorizontally)
-                .padding(bottom = 6.dp)
-                .size(width = 42.dp, height = 4.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.28f)),
-        )
-        // Riga in alto: riduci + etichetta "BRANO" e titolo album.
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            IconButton(onClick = onCollapse) {
-                Icon(
-                    Icons.ChevronDown,
-                    contentDescription = "Riduci",
-                    tint = Color.White,
-                    modifier = Modifier.size(28.dp),
-                )
-            }
-            Column(
-                Modifier.weight(1f).padding(horizontal = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    "BRANO",
-                    style = MaterialTheme.typography.labelSmall,
-                    letterSpacing = 1.6.sp,
-                    color = Color.White.copy(alpha = 0.62f),
-                )
-                Text(
-                    track.album?.title?.takeIf { it.isNotBlank() } ?: track.artist?.name.orEmpty(),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Spacer(Modifier.size(48.dp))
+        // Alone ambientale viola soffuso dietro la zona del giradischi.
+        Canvas(Modifier.fillMaxSize()) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFF4B1D8C).copy(alpha = 0.34f),
+                        Color(0xFF250E47).copy(alpha = 0.14f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(size.width * 0.5f, size.height * 0.36f),
+                    radius = size.minDimension * 0.72f,
+                ),
+                center = Offset(size.width * 0.5f, size.height * 0.36f),
+                radius = size.minDimension * 0.72f,
+            )
         }
 
-        // Giradischi Picture-Disc con braccetto metallico animato.
-        BoxWithConstraints(
+        Column(
             Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(vertical = 4.dp),
-            contentAlignment = Alignment.Center,
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = 24.dp, vertical = 10.dp),
         ) {
-            val stageSize: Dp = min(min(maxWidth, maxHeight), 380.dp)
-            // Il disco occupa ~88% dello stage così lo snodo del braccetto in alto a destra sporge con naturalezza.
-            val discSize: Dp = stageSize * 0.88f
-
+            // Pillola drag superiore.
             Box(
-                modifier = Modifier
-                    .size(stageSize)
-                    .pointerInput(track.id) {
-                        detectHorizontalDragGestures(
-                            onDragStart = {
-                                isCoverDragging = true
-                                coverCrossed = false
-                            },
-                            onHorizontalDrag = { change, dragAmount ->
-                                change.consume()
-                                coverDrag = (coverDrag + dragAmount).coerceIn(-maxCoverDrag, maxCoverDrag)
-                                val nowCrossed = abs(coverDrag) >= coverThreshold
-                                if (nowCrossed && !coverCrossed) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
-                                coverCrossed = nowCrossed
-                            },
-                            onDragEnd = {
-                                isCoverDragging = false
-                                val finalDrag = coverDrag
-                                coverDrag = 0f
-                                coverCrossed = false
-                                when {
-                                    finalDrag <= -coverThreshold -> vm.player.next()
-                                    finalDrag >= coverThreshold -> vm.player.previous()
-                                }
-                            },
-                            onDragCancel = {
-                                isCoverDragging = false
-                                coverDrag = 0f
-                                coverCrossed = false
-                            },
-                        )
-                    }
-                    .pointerInput(track.id) {
-                        detectTapGestures(
-                            onDoubleTap = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                vm.toggleFavorite(track)
-                                heartBurst = true
-                            },
-                        )
-                    },
+                Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .padding(bottom = 8.dp)
+                    .size(width = 46.dp, height = 4.5.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.24f)),
+            )
+
+            // Riga in alto: chevron sottile + etichetta BRANO e titolo album.
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                IconButton(onClick = onCollapse) {
+                    Icon(
+                        Icons.ChevronDownThin,
+                        contentDescription = "Riduci",
+                        tint = Color.White,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
+                Column(
+                    Modifier.weight(1f).padding(horizontal = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        if (vm.player.isFullTrack) "BRANO" else "ANTEPRIMA 30 S",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = 1.8.sp,
+                        color = MutedLabel,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        track.album?.title?.takeIf { it.isNotBlank() } ?: track.artist?.name.orEmpty(),
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.size(48.dp))
+            }
+
+            // Giradischi Picture-Disc 3D con copertina a tutta superficie e braccetto metallico fotorealistico.
+            BoxWithConstraints(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(vertical = 2.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                // Alone soffuso viola-nero sotto il piatto del vinile.
-                Canvas(
-                    Modifier
-                        .size(discSize * 1.08f)
-                        .graphicsLayer {
-                            translationX = animatedCover * 0.65f
-                            alpha = 1f - (abs(animatedCover) / maxCoverDrag).coerceIn(0f, 1f) * 0.35f
-                        },
-                ) {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                Color(0xFF9C3BFF).copy(alpha = 0.24f),
-                                Color.Black.copy(alpha = 0.55f),
-                                Color.Transparent,
-                            ),
-                        ),
-                    )
-                }
+                val stageSize: Dp = min(min(maxWidth, maxHeight), 392.dp)
+                val discSize: Dp = stageSize * 0.86f
+                val discShiftX: Dp = -stageSize * 0.015f
+                val discShiftY: Dp = stageSize * 0.020f
 
-                // Disco in vinile Picture-Disc: la copertina copre TUTTA la superficie del disco.
+                val armHeight: Dp = stageSize * 0.67f
+                val armWidth: Dp = armHeight * TONEARM_ASPECT
+                val armOffsetX: Dp = stageSize * 0.840f - armWidth * TONEARM_PIVOT_X
+                val armOffsetY: Dp = stageSize * 0.195f - armHeight * TONEARM_PIVOT_Y
+
                 Box(
                     modifier = Modifier
-                        .size(discSize)
-                        .graphicsLayer {
-                            translationX = animatedCover
-                            // Trascinare orizzontalmente fa anche "scratchare" l'angolo del vinile.
-                            alpha = 1f - (abs(animatedCover) / maxCoverDrag).coerceIn(0f, 1f) * 0.26f
+                        .size(stageSize)
+                        .pointerInput(track.id) {
+                            detectHorizontalDragGestures(
+                                onDragStart = {
+                                    isCoverDragging = true
+                                    coverCrossed = false
+                                },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    coverDrag = (coverDrag + dragAmount).coerceIn(-maxCoverDrag, maxCoverDrag)
+                                    val nowCrossed = abs(coverDrag) >= coverThreshold
+                                    if (nowCrossed && !coverCrossed) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    coverCrossed = nowCrossed
+                                },
+                                onDragEnd = {
+                                    isCoverDragging = false
+                                    val finalDrag = coverDrag
+                                    coverDrag = 0f
+                                    coverCrossed = false
+                                    when {
+                                        finalDrag <= -coverThreshold -> vm.player.next()
+                                        finalDrag >= coverThreshold -> vm.player.previous()
+                                    }
+                                },
+                                onDragCancel = {
+                                    isCoverDragging = false
+                                    coverDrag = 0f
+                                    coverCrossed = false
+                                },
+                            )
                         }
-                        .shadow(22.dp, CircleShape, ambientColor = Color.Black, spotColor = Color(0xFF9C3BFF))
-                        .clip(CircleShape)
-                        .background(Color(0xFF100E14)),
-                    contentAlignment = Alignment.Center,
+                        .pointerInput(track.id) {
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    vm.toggleFavorite(track)
+                                    heartBurst = true
+                                },
+                            )
+                        },
                 ) {
-                    // Copertina a pieno disco che ruota insieme ai solchi.
                     val effectiveAngle = discAngle + animatedCover * 0.28f
-                    Artwork(
-                        url = track.album?.coverXl ?: track.album?.coverMedium,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(3.5.dp)
-                            .graphicsLayer { rotationZ = effectiveAngle },
-                        shape = CircleShape,
-                    )
+                    val fadeAlpha = 1f - (abs(animatedCover) / maxCoverDrag).coerceIn(0f, 1f) * 0.26f
 
-                    // Solchi concentrici, fascia run-out interna, riflesso anisotropico fisso, bordo vinile e perno centrale.
-                    Canvas(Modifier.fillMaxSize()) {
-                        drawVinylOverlay(effectiveAngle)
-                    }
-                }
-
-                // Braccetto del giradischi in alto a destra: tocco sullo snodo = alza/abbassa la puntina (Play/Pausa).
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            // Quando cambi brano con swipe, il braccetto resta ancorato al piatto.
-                            alpha = 1f - (abs(animatedCover) / maxCoverDrag).coerceIn(0f, 1f) * 0.15f
-                        },
-                ) {
-                    drawTonearm(armAngle)
-                }
-
-                // Area cliccabile sullo snodo cardanico in alto a destra per alzare/posare il braccetto a tocco.
-                Box(
-                    Modifier
-                        .align(Alignment.TopEnd)
-                        .offset(x = (-6).dp, y = 4.dp)
-                        .size(68.dp)
-                        .clip(CircleShape)
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            vm.player.toggle()
-                        },
-                )
-
-                // Feedback cuore al doppio tocco sul disco.
-                if (heartScale > 0.02f) {
-                    Surface(
-                        shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.52f),
-                        modifier = Modifier
-                            .size(84.dp)
+                    // Ombra profonda sotto il piatto del vinile.
+                    Canvas(
+                        Modifier
+                            .align(Alignment.Center)
+                            .offset(x = discShiftX, y = discShiftY + 8.dp)
+                            .size(discSize * 1.05f)
                             .graphicsLayer {
-                                scaleX = heartScale
-                                scaleY = heartScale
-                                alpha = heartScale.coerceIn(0f, 1f)
+                                translationX = animatedCover * 0.7f
+                                alpha = fadeAlpha
                             },
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Heart,
-                                contentDescription = null,
-                                tint = if (favorite) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    Color.White.copy(alpha = 0.72f)
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colorStops = arrayOf(
+                                    0.00f to Color.Black.copy(alpha = 0.75f),
+                                    0.78f to Color.Black.copy(alpha = 0.52f),
+                                    1.00f to Color.Transparent,
+                                ),
+                            ),
+                        )
+                    }
+
+                    // Disco in vinile Picture-Disc.
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .offset(x = discShiftX, y = discShiftY)
+                            .size(discSize)
+                            .graphicsLayer {
+                                translationX = animatedCover
+                                alpha = fadeAlpha
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        // 1. Copertina circolare su tutta la superficie del disco (rientrata di 1.6% sotto il bordo nero esterno del vinile).
+                        Artwork(
+                            url = track.album?.coverXl ?: track.album?.coverMedium,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(discSize * 0.016f)
+                                .graphicsLayer { rotationZ = effectiveAngle },
+                            shape = CircleShape,
+                        )
+
+                        // 2. Micro-grana rotante dei solchi (rende visibile il movimento rotatorio anche sulle zone cromatiche uniformi).
+                        Image(
+                            painter = painterResource(R.drawable.vinyl_spin_grain),
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { rotationZ = effectiveAngle },
+                        )
+
+                        // 3. Strato fotorealistico fisso: bordo 3D in vinile nero, 240 micro-solchi, riflesso diagonale, anello dead-wax lucido e perno metallico centrale.
+                        Image(
+                            painter = painterResource(R.drawable.vinyl_overlay),
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+
+                    // 4. Braccetto 3D fotorealistico in acciaio/alluminio satinato, imperniato esattamente sullo snodo cardanico.
+                    Image(
+                        painter = painterResource(R.drawable.vinyl_tonearm),
+                        contentDescription = "Braccetto del giradischi",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .offset(x = armOffsetX, y = armOffsetY)
+                            .size(width = armWidth, height = armHeight)
+                            .graphicsLayer {
+                                transformOrigin = TransformOrigin(TONEARM_PIVOT_X, TONEARM_PIVOT_Y)
+                                rotationZ = armAngle
+                            },
+                    )
+
+                    // Tocco sullo snodo cardanico del braccetto = alza/posa la puntina sul disco (Play/Pausa).
+                    Box(
+                        Modifier
+                            .align(Alignment.TopStart)
+                            .offset(
+                                x = stageSize * 0.840f - 36.dp,
+                                y = stageSize * 0.195f - 36.dp,
+                            )
+                            .size(72.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                vm.player.toggle()
+                            },
+                    )
+
+                    // Animazione cuore al doppio tocco sul vinile.
+                    if (heartScale > 0.02f) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.54f),
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .offset(x = discShiftX, y = discShiftY)
+                                .size(84.dp)
+                                .graphicsLayer {
+                                    scaleX = heartScale
+                                    scaleY = heartScale
+                                    alpha = heartScale.coerceIn(0f, 1f)
                                 },
-                                modifier = Modifier.size(44.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Heart,
+                                    contentDescription = null,
+                                    tint = if (favorite) NeonPurple else Color.White.copy(alpha = 0.75f),
+                                    modifier = Modifier.size(44.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+            // Tre pulsanti azione circolari a tratto sottile (Cuore viola, Download, Apri esterno).
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlineCircle(active = favorite) {
+                    IconButton(onClick = { vm.toggleFavorite(track) }, modifier = Modifier.size(52.dp)) {
+                        Icon(
+                            if (favorite) Icons.Heart else Icons.HeartOutline,
+                            contentDescription = if (favorite) "Rimuovi dai preferiti" else "Aggiungi ai preferiti",
+                            tint = if (favorite) NeonPurpleBright else Color.White.copy(alpha = 0.78f),
+                            modifier = Modifier.size(23.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.size(20.dp))
+                OutlineCircle(active = downloaded) {
+                    IconButton(
+                        onClick = { vm.download(track) },
+                        enabled = !downloading,
+                        modifier = Modifier.size(52.dp),
+                    ) {
+                        when {
+                            downloading -> CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = NeonPurpleBright,
+                            )
+                            downloaded -> Icon(
+                                Icons.Check,
+                                contentDescription = "Già scaricato",
+                                tint = NeonPurpleBright,
+                                modifier = Modifier.size(23.dp),
+                            )
+                            else -> Icon(
+                                Icons.DownloadThin,
+                                contentDescription = "Scarica",
+                                tint = Color.White.copy(alpha = 0.78f),
+                                modifier = Modifier.size(23.dp),
                             )
                         }
                     }
                 }
-            }
-        }
-
-        Spacer(Modifier.height(6.dp))
-        // Cuore, download e apertura in Deezer: cerchi outline (bordo viola luminoso quando attivo).
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OutlineCircle(active = favorite) {
-                IconButton(onClick = { vm.toggleFavorite(track) }, modifier = Modifier.size(54.dp)) {
-                    Icon(
-                        Icons.Heart,
-                        contentDescription = if (favorite) "Rimuovi dai preferiti" else "Aggiungi ai preferiti",
-                        tint = if (favorite) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            Color.White.copy(alpha = 0.72f)
-                        },
-                        modifier = Modifier.size(26.dp),
-                    )
-                }
-            }
-            Spacer(Modifier.size(16.dp))
-            OutlineCircle(active = downloaded) {
-                IconButton(onClick = { vm.download(track) }, modifier = Modifier.size(54.dp)) {
-                    Icon(
-                        Icons.Download,
-                        contentDescription = "Scarica",
-                        tint = if (downloaded) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            Color.White.copy(alpha = 0.72f)
-                        },
-                        modifier = Modifier.size(26.dp),
-                    )
-                }
-            }
-            Spacer(Modifier.size(16.dp))
-            OutlineCircle(active = false) {
-                IconButton(onClick = { onOpen(DeezerLink.Track, track.id) }, modifier = Modifier.size(54.dp)) {
-                    Icon(
-                        Icons.OpenExternal,
-                        contentDescription = "Apri in Deezer",
-                        tint = Color.White.copy(alpha = 0.72f),
-                        modifier = Modifier.size(25.dp),
-                    )
-                }
-            }
-        }
-
-        Spacer(Modifier.height(6.dp))
-        // Seek bar viola con tempi allineati sotto le estremità, come nel concept UX.
-        Slider(
-            value = trackProgress,
-            onValueChange = { v ->
-                dragValue = v
-                dragging = true
-                if (duration > 0) vm.player.seekTo((v * duration).toLong())
-            },
-            onValueChangeFinished = { dragging = false },
-            colors = SliderDefaults.colors(
-                thumbColor = MaterialTheme.colorScheme.primary,
-                activeTrackColor = MaterialTheme.colorScheme.primary,
-                inactiveTrackColor = Color.White.copy(alpha = 0.16f),
-            ),
-        )
-        Row(
-            Modifier.fillMaxWidth().offset(y = (-6).dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                formatDuration((pos / 1000).toInt()),
-                style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.62f),
-            )
-            Text(
-                formatDuration((duration / 1000).toInt()),
-                style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.62f),
-            )
-        }
-
-        Text(
-            track.displayTitle,
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.ExtraBold,
-            color = Color.White,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        val artist = track.artist
-        if (artist != null) {
-            Text(
-                artist.name,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(6.dp))
-                    .clickable { onArtist(artist) }
-                    .padding(vertical = 2.dp),
-            )
-        } else {
-            Text(
-                track.album?.title.orEmpty(),
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color.White.copy(alpha = 0.68f),
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-
-        // Trasporto: ripeti, precedente, play grande con alone viola, successivo, shuffle.
-        Row(
-            Modifier.fillMaxWidth().padding(top = 10.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = { vm.player.repeatOne = !vm.player.repeatOne }, modifier = Modifier.size(52.dp)) {
-                Icon(
-                    Icons.Repeat,
-                    contentDescription = "Ripeti",
-                    tint = if (vm.player.repeatOne) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        Color.White.copy(alpha = 0.65f)
-                    },
-                    modifier = Modifier.size(26.dp),
-                )
-            }
-            IconButton(onClick = { vm.player.previous() }, modifier = Modifier.size(56.dp)) {
-                Icon(
-                    Icons.Previous,
-                    contentDescription = "Precedente",
-                    tint = Color.White,
-                    modifier = Modifier.size(36.dp),
-                )
-            }
-            Surface(
-                onClick = { vm.player.toggle() },
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier
-                    .size(72.dp)
-                    .shadow(18.dp, CircleShape, ambientColor = MaterialTheme.colorScheme.primary, spotColor = MaterialTheme.colorScheme.primary),
-            ) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    if (vm.player.isBuffering) {
-                        CircularProgressIndicator(
-                            color = Color.White,
-                            strokeWidth = 3.dp,
-                            modifier = Modifier.size(32.dp),
-                        )
-                    } else {
+                Spacer(Modifier.size(20.dp))
+                OutlineCircle(active = false) {
+                    IconButton(onClick = { onOpen(DeezerLink.Track, track.id) }, modifier = Modifier.size(52.dp)) {
                         Icon(
-                            if (vm.player.isPlaying) Icons.Pause else Icons.Play,
-                            contentDescription = "Riproduci o metti in pausa",
-                            tint = Color.White,
-                            modifier = Modifier.size(38.dp),
+                            Icons.OpenExternalThin,
+                            contentDescription = "Apri in Deezer",
+                            tint = Color.White.copy(alpha = 0.78f),
+                            modifier = Modifier.size(22.dp),
                         )
                     }
                 }
             }
-            IconButton(onClick = { vm.player.next() }, modifier = Modifier.size(56.dp)) {
-                Icon(
-                    Icons.Next,
-                    contentDescription = "Successivo",
-                    tint = Color.White,
-                    modifier = Modifier.size(36.dp),
+
+            Spacer(Modifier.height(14.dp))
+            // Seek bar sottile con bagliore neon viola e tempi allineati sotto.
+            NeonSeekBar(
+                progress = trackProgress,
+                onSeek = { v ->
+                    dragValue = v
+                    dragging = true
+                    if (duration > 0) vm.player.seekTo((v * duration).toLong())
+                },
+                onSeekFinished = { dragging = false },
+            )
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    formatDuration((pos / 1000).toInt()),
+                    fontSize = 13.sp,
+                    color = MutedLabel,
+                )
+                Text(
+                    formatDuration((duration / 1000).toInt()),
+                    fontSize = 13.sp,
+                    color = MutedLabel,
                 )
             }
-            IconButton(onClick = { vm.player.shuffle = !vm.player.shuffle }, modifier = Modifier.size(52.dp)) {
-                Icon(
-                    Icons.Shuffle,
-                    contentDescription = "Casuale",
-                    tint = if (vm.player.shuffle) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        Color.White.copy(alpha = 0.65f)
-                    },
-                    modifier = Modifier.size(26.dp),
+
+            Spacer(Modifier.height(10.dp))
+            // Titolo brano grande + nome artista in viola luminoso.
+            Text(
+                track.displayTitle,
+                fontSize = 25.sp,
+                lineHeight = 30.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-0.4).sp,
+                color = Color.White,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(2.dp))
+            val artist = track.artist
+            if (artist != null) {
+                Text(
+                    artist.name,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = NeonPurpleBright,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { onArtist(artist) }
+                        .padding(vertical = 2.dp),
                 )
-            }
-        }
-
-        Spacer(Modifier.height(6.dp))
-        Text(
-            if (vm.player.isFullTrack) "Brano completo" else "Anteprima 30 s",
-            style = MaterialTheme.typography.labelSmall,
-            color = Color.White.copy(alpha = 0.48f),
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth(),
-        )
-    }
-}
-
-/**
- * Disegna i dettagli realistici del vinile Picture-Disc sopra la copertina a tutta superficie:
- * micro-solchi concentrici, fascia run-out semitrasparente, riflesso diagonale anisotropico fisso,
- * bordo esterno nero lucido e perno metallico centrale.
- */
-private fun DrawScope.drawVinylOverlay(discAngle: Float) {
-    val c = center
-    val r = size.minDimension / 2f
-
-    // Leggera vignettatura radiale sul bordo per dare spessore tridimensionale al vinile.
-    drawCircle(
-        brush = Brush.radialGradient(
-            colorStops = arrayOf(
-                0.00f to Color.Transparent,
-                0.82f to Color.Transparent,
-                0.96f to Color.Black.copy(alpha = 0.28f),
-                1.00f to Color.Black.copy(alpha = 0.78f),
-            ),
-            center = c,
-            radius = r,
-        ),
-        radius = r,
-        center = c,
-    )
-
-    // Fascia run-out / dead-wax interna (semitrasparente così la copertina continua fino al centro!).
-    val runOutCenter = r * 0.36f
-    val runOutWidth = r * 0.085f
-    drawCircle(
-        color = Color.Black.copy(alpha = 0.36f),
-        radius = runOutCenter,
-        center = c,
-        style = Stroke(width = runOutWidth),
-    )
-    drawCircle(
-        color = Color.White.copy(alpha = 0.14f),
-        radius = runOutCenter + runOutWidth * 0.5f,
-        center = c,
-        style = Stroke(width = 1.dp.toPx()),
-    )
-    drawCircle(
-        color = Color.White.copy(alpha = 0.12f),
-        radius = runOutCenter - runOutWidth * 0.5f,
-        center = c,
-        style = Stroke(width = 1.dp.toPx()),
-    )
-
-    // Micro-solchi concentrici sull'intera zona incisa del picture-disc.
-    val grooveCount = 26
-    val startFrac = 0.42f
-    val endFrac = 0.955f
-    val step = (endFrac - startFrac) / grooveCount
-    val thinPx = 0.9.dp.toPx()
-    for (i in 0..grooveCount) {
-        val frac = startFrac + i * step
-        val gr = r * frac
-        val isTrackGap = (i % 7 == 0 && i > 0 && i < grooveCount)
-        drawCircle(
-            color = if (isTrackGap) {
-                Color.Black.copy(alpha = 0.26f)
-            } else if (i % 2 == 0) {
-                Color.Black.copy(alpha = 0.13f)
             } else {
-                Color.White.copy(alpha = 0.065f)
-            },
-            radius = gr,
-            center = c,
-            style = Stroke(width = if (isTrackGap) thinPx * 1.9f else thinPx),
-        )
-    }
+                Text(
+                    track.album?.title.orEmpty(),
+                    fontSize = 15.sp,
+                    color = MutedLabel,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
 
-    // Micro-variazione della grana del vinile che ruota solidale col disco (rende visibile il giro anche su copertine uniformi).
-    rotate(degrees = discAngle, pivot = c) {
-        drawCircle(
-            brush = Brush.sweepGradient(
-                colorStops = arrayOf(
-                    0.00f to Color.White.copy(alpha = 0.05f),
-                    0.25f to Color.Black.copy(alpha = 0.06f),
-                    0.50f to Color.White.copy(alpha = 0.05f),
-                    0.75f to Color.Black.copy(alpha = 0.06f),
-                    1.00f to Color.White.copy(alpha = 0.05f),
-                ),
-                center = c,
-            ),
-            radius = r * 0.96f,
-            center = c,
-        )
+            Spacer(Modifier.height(6.dp))
+            // Trasporto inferiore con pulsante centrale immerso in un alone radiale neon viola.
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = { vm.player.repeatOne = !vm.player.repeatOne }, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        Icons.RepeatThin,
+                        contentDescription = "Ripeti",
+                        tint = if (vm.player.repeatOne) NeonPurpleBright else MutedLabel,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+                IconButton(onClick = { vm.player.previous() }, modifier = Modifier.size(54.dp)) {
+                    Icon(
+                        Icons.Previous,
+                        contentDescription = "Precedente",
+                        tint = Color.White,
+                        modifier = Modifier.size(34.dp),
+                    )
+                }
+                Box(
+                    modifier = Modifier.size(104.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    // Bagliore radiale neon viola attorno al tasto Play/Pausa.
+                    Canvas(Modifier.fillMaxSize()) {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colorStops = arrayOf(
+                                    0.00f to NeonPurple.copy(alpha = 0.62f),
+                                    0.58f to NeonPurple.copy(alpha = 0.34f),
+                                    0.82f to NeonPurple.copy(alpha = 0.12f),
+                                    1.00f to Color.Transparent,
+                                ),
+                            ),
+                        )
+                    }
+                    Surface(
+                        onClick = { vm.player.toggle() },
+                        shape = CircleShape,
+                        color = NeonPurple,
+                        modifier = Modifier
+                            .size(72.dp)
+                            .shadow(12.dp, CircleShape, ambientColor = NeonPurple, spotColor = NeonPurple),
+                    ) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            if (vm.player.isBuffering) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    strokeWidth = 3.dp,
+                                    modifier = Modifier.size(30.dp),
+                                )
+                            } else {
+                                Icon(
+                                    if (vm.player.isPlaying) Icons.PauseRounded else Icons.PlayRounded,
+                                    contentDescription = "Riproduci o metti in pausa",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(34.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+                IconButton(onClick = { vm.player.next() }, modifier = Modifier.size(54.dp)) {
+                    Icon(
+                        Icons.Next,
+                        contentDescription = "Successivo",
+                        tint = Color.White,
+                        modifier = Modifier.size(34.dp),
+                    )
+                }
+                IconButton(onClick = { vm.player.shuffle = !vm.player.shuffle }, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        Icons.ShuffleThin,
+                        contentDescription = "Casuale",
+                        tint = if (vm.player.shuffle) NeonPurpleBright else MutedLabel,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            }
+        }
     }
-
-    // Riflesso anisotropico a doppio cono (fisso rispetto alla luce mentre la copertina gira sotto!).
-    rotate(degrees = -38f, pivot = c) {
-        drawCircle(
-            brush = Brush.sweepGradient(
-                colorStops = arrayOf(
-                    0.00f to Color.White.copy(alpha = 0.18f),
-                    0.07f to Color.White.copy(alpha = 0.04f),
-                    0.22f to Color.Transparent,
-                    0.43f to Color.Transparent,
-                    0.50f to Color.White.copy(alpha = 0.16f),
-                    0.57f to Color.White.copy(alpha = 0.04f),
-                    0.72f to Color.Transparent,
-                    0.93f to Color.Transparent,
-                    1.00f to Color.White.copy(alpha = 0.18f),
-                ),
-                center = c,
-            ),
-            radius = r * 0.985f,
-            center = c,
-        )
-    }
-
-    // Bordo esterno in vinile nero lucido con filo speculare.
-    val rimStroke = 4.dp.toPx()
-    drawCircle(
-        color = Color(0xFF100E14),
-        radius = r - rimStroke * 0.5f,
-        center = c,
-        style = Stroke(width = rimStroke),
-    )
-    drawCircle(
-        color = Color.White.copy(alpha = 0.22f),
-        radius = r - rimStroke,
-        center = c,
-        style = Stroke(width = 1.dp.toPx()),
-    )
-
-    // Anellino di stampaggio centrale + perno metallico (spindle) del giradischi.
-    drawCircle(
-        color = Color.White.copy(alpha = 0.18f),
-        radius = r * 0.115f,
-        center = c,
-        style = Stroke(width = 0.9.dp.toPx()),
-    )
-    val spindleR = (r * 0.043f).coerceAtLeast(5.dp.toPx())
-    // Ombra attorno al perno
-    drawCircle(
-        color = Color.Black.copy(alpha = 0.65f),
-        radius = spindleR * 1.32f,
-        center = c,
-    )
-    // Perno in acciaio spazzolato (ruota impercettibilmente il riflesso o resta lucido)
-    rotate(degrees = discAngle * 0.15f, pivot = c) {
-        drawCircle(
-            brush = Brush.linearGradient(
-                colors = listOf(Color(0xFFF2F3F7), Color(0xFF8C909E), Color(0xFF2D2E36)),
-                start = Offset(c.x - spindleR, c.y - spindleR),
-                end = Offset(c.x + spindleR, c.y + spindleR),
-            ),
-            radius = spindleR,
-            center = c,
-        )
-    }
-    drawCircle(
-        color = Color.White.copy(alpha = 0.75f),
-        radius = spindleR * 0.28f,
-        center = Offset(c.x - spindleR * 0.28f, c.y - spindleR * 0.28f),
-    )
 }
 
-/**
- * Disegna il braccetto del giradischi (snodo cardanico in alto a destra, contrappeso,
- * tubo metallico curvo a S con ombra proiettata sul disco, ghiera, testina e finger-lift).
- */
-private fun DrawScope.drawTonearm(armAngleDeg: Float) {
-    val w = size.width
-    val h = size.height
-    val pivot = Offset(w * 0.855f, h * 0.135f)
-    val baseR = w * 0.088f
+/** Barra di avanzamento sottile con bagliore neon viola e cursore luminoso, fedele al concept UX. */
+@Composable
+private fun NeonSeekBar(
+    progress: Float,
+    onSeek: (Float) -> Unit,
+    onSeekFinished: () -> Unit,
+) {
+    val clamped = progress.coerceIn(0f, 1f)
+    Canvas(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(30.dp)
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    val w = size.width.toFloat().coerceAtLeast(1f)
+                    onSeek((offset.x / w).coerceIn(0f, 1f))
+                    onSeekFinished()
+                }
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        val w = size.width.toFloat().coerceAtLeast(1f)
+                        onSeek((offset.x / w).coerceIn(0f, 1f))
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        val w = size.width.toFloat().coerceAtLeast(1f)
+                        onSeek((change.position.x / w).coerceIn(0f, 1f))
+                    },
+                    onDragEnd = onSeekFinished,
+                    onDragCancel = onSeekFinished,
+                )
+            },
+    ) {
+        val trackStroke = 6.dp.toPx()
+        val thumbR = 8.5.dp.toPx()
+        val glowR = 20.dp.toPx()
+        val y = size.height / 2f
+        val startX = thumbR
+        val endX = (size.width - thumbR).coerceAtLeast(startX + 1f)
+        val thumbX = startX + (endX - startX) * clamped
 
-    // Ombra sotto la base cardanica
-    drawCircle(
-        color = Color.Black.copy(alpha = 0.50f),
-        radius = baseR * 1.10f,
-        center = Offset(pivot.x + 2.dp.toPx(), pivot.y + 4.dp.toPx()),
-    )
-    // Piastra circolare esterna anodizzata scura
-    drawCircle(
-        brush = Brush.linearGradient(
-            colors = listOf(Color(0xFF545763), Color(0xFF252730), Color(0xFF15161C)),
-            start = Offset(pivot.x - baseR, pivot.y - baseR),
-            end = Offset(pivot.x + baseR, pivot.y + baseR),
-        ),
-        radius = baseR,
-        center = pivot,
-    )
-    drawCircle(
-        color = Color.White.copy(alpha = 0.22f),
-        radius = baseR,
-        center = pivot,
-        style = Stroke(width = 1.2.dp.toPx()),
-    )
-    // 3 piccole viti metalliche sulla ghiera di base
-    val screwDist = baseR * 0.76f
-    for (deg in listOf(35.0, 155.0, 275.0)) {
-        val rad = Math.toRadians(deg)
-        val sx = pivot.x + (cos(rad) * screwDist).toFloat()
-        val sy = pivot.y + (sin(rad) * screwDist).toFloat()
-        drawCircle(color = Color(0xFF9EA2B0), radius = 1.8.dp.toPx(), center = Offset(sx, sy))
-    }
+        // Traccia inattiva scura arrotondata
+        drawLine(
+            color = Color(0xFF332B42),
+            start = Offset(startX, y),
+            end = Offset(endX, y),
+            strokeWidth = trackStroke,
+            cap = StrokeCap.Round,
+        )
 
-    // Tutto il gruppo mobile (contrappeso + tubo a S + testina + puntina) ruota attorno a [pivot].
-    rotate(degrees = armAngleDeg, pivot = pivot) {
-        // Percorso curvo a S dal pivot fino all'attacco della testina (sul solco in basso a destra).
-        val armEnd = Offset(w * 0.715f, h * 0.675f)
-        val armPath = Path().apply {
-            moveTo(pivot.x, pivot.y)
-            cubicTo(
-                w * 0.825f, h * 0.30f,
-                w * 0.835f, h * 0.54f,
-                armEnd.x, armEnd.y,
-            )
-        }
-
-        val tubeW = (w * 0.022f).coerceAtLeast(6.5.dp.toPx())
-
-        // 1. Ombra morbida proiettata dal tubo e dalla testina sul vinile sottostante
-        translate(left = -3.dp.toPx(), top = 7.dp.toPx()) {
-            drawPath(
-                path = armPath,
-                color = Color.Black.copy(alpha = 0.46f),
-                style = Stroke(width = tubeW * 1.25f, cap = StrokeCap.Round, join = StrokeJoin.Round),
-            )
-        }
-
-        // 2. Contrappeso posteriore cilindrico (sporge dietro lo snodo in alto a destra)
-        rotate(degrees = 20f, pivot = pivot) {
-            val cwW = baseR * 0.82f
-            val cwH = baseR * 0.62f
-            // Alberino del contrappeso
+        // Alone morbido + traccia attiva viola neon
+        if (thumbX > startX + 0.5f) {
             drawLine(
-                color = Color(0xFF8A8E9B),
-                start = pivot,
-                end = Offset(pivot.x, pivot.y - baseR * 1.38f),
-                strokeWidth = tubeW * 0.85f,
+                color = NeonPurple.copy(alpha = 0.26f),
+                start = Offset(startX, y),
+                end = Offset(thumbX, y),
+                strokeWidth = trackStroke * 2.4f,
                 cap = StrokeCap.Round,
             )
-            // Cilindro metallico del contrappeso
-            val cwTopLeft = Offset(pivot.x - cwW / 2f, pivot.y - baseR * 1.32f)
-            drawRoundRect(
+            drawLine(
                 brush = Brush.horizontalGradient(
-                    colors = listOf(Color(0xFF424550), Color(0xFFD6D9E4), Color(0xFF7B7F8C), Color(0xFF2B2D35)),
-                    startX = cwTopLeft.x,
-                    endX = cwTopLeft.x + cwW,
+                    colors = listOf(Color(0xFF8328E8), NeonPurple, NeonPurpleBright),
+                    startX = startX,
+                    endX = thumbX,
                 ),
-                topLeft = cwTopLeft,
-                size = Size(cwW, cwH),
-                cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
-            )
-            // Ghiera graduata nera sul contrappeso
-            drawRect(
-                color = Color(0xFF1A1B22),
-                topLeft = Offset(cwTopLeft.x, cwTopLeft.y + cwH * 0.72f),
-                size = Size(cwW, cwH * 0.22f),
+                start = Offset(startX, y),
+                end = Offset(thumbX, y),
+                strokeWidth = trackStroke,
+                cap = StrokeCap.Round,
             )
         }
 
-        // 3. Tubo metallico principale a S (corpo gunmetal + anima cromata speculare)
-        drawPath(
-            path = armPath,
-            color = Color(0xFF4A4D59),
-            style = Stroke(width = tubeW, cap = StrokeCap.Round, join = StrokeJoin.Round),
-        )
-        drawPath(
-            path = armPath,
-            color = Color(0xFF9EA3B2),
-            style = Stroke(width = tubeW * 0.62f, cap = StrokeCap.Round, join = StrokeJoin.Round),
-        )
-        drawPath(
-            path = armPath,
-            color = Color(0xFFF3F5FA),
-            style = Stroke(width = tubeW * 0.24f, cap = StrokeCap.Round, join = StrokeJoin.Round),
-        )
-
-        // 4. Testina (headshell) inclinata lungo la tangente del solco + ghiera + finger-lift
-        rotate(degrees = 44f, pivot = armEnd) {
-            val hsW = baseR * 0.62f
-            val hsL = baseR * 1.36f
-            // Ombra della testina sul vinile
-            drawRoundRect(
-                color = Color.Black.copy(alpha = 0.45f),
-                topLeft = Offset(armEnd.x - hsW * 0.56f, armEnd.y + 4.dp.toPx()),
-                size = Size(hsW * 1.05f, hsL),
-                cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
-            )
-            // Ghiera di serraggio tra tubo e testina
-            drawRoundRect(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(Color(0xFF4E515E), Color(0xFFE6E9F2), Color(0xFF5A5D6B)),
-                    startX = armEnd.x - hsW * 0.42f,
-                    endX = armEnd.x + hsW * 0.42f,
+        // Alone luminoso attorno al cursore + cursore circolare viola
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    NeonPurpleBright.copy(alpha = 0.52f),
+                    NeonPurple.copy(alpha = 0.18f),
+                    Color.Transparent,
                 ),
-                topLeft = Offset(armEnd.x - hsW * 0.42f, armEnd.y - hsL * 0.16f),
-                size = Size(hsW * 0.84f, hsL * 0.22f),
-                cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
-            )
-            // Levetta laterale finger-lift (per sollevare la puntina)
-            val liftPath = Path().apply {
-                moveTo(armEnd.x - hsW * 0.45f, armEnd.y + hsL * 0.34f)
-                quadraticTo(
-                    armEnd.x - hsW * 1.05f, armEnd.y + hsL * 0.42f,
-                    armEnd.x - hsW * 1.12f, armEnd.y + hsL * 0.72f,
-                )
-            }
-            drawPath(
-                path = liftPath,
-                color = Color(0xFFD5D8E2),
-                style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round),
-            )
-            // Corpo testina in alluminio satinato
-            drawRoundRect(
-                brush = Brush.linearGradient(
-                    colors = listOf(Color(0xFFD0D4DF), Color(0xFF8C909E), Color(0xFF555866)),
-                    start = Offset(armEnd.x - hsW / 2f, armEnd.y),
-                    end = Offset(armEnd.x + hsW / 2f, armEnd.y + hsL),
-                ),
-                topLeft = Offset(armEnd.x - hsW / 2f, armEnd.y),
-                size = Size(hsW, hsL),
-                cornerRadius = CornerRadius(3.5.dp.toPx(), 3.5.dp.toPx()),
-            )
-            drawRoundRect(
-                color = Color.White.copy(alpha = 0.32f),
-                topLeft = Offset(armEnd.x - hsW / 2f, armEnd.y),
-                size = Size(hsW, hsL),
-                cornerRadius = CornerRadius(3.5.dp.toPx(), 3.5.dp.toPx()),
-                style = Stroke(width = 0.9.dp.toPx()),
-            )
-            // Due vitine della cartuccia sulla testina
-            val screwY = armEnd.y + hsL * 0.66f
-            drawCircle(
-                color = Color(0xFF2B2D36),
-                radius = 1.9.dp.toPx(),
-                center = Offset(armEnd.x - hsW * 0.20f, screwY),
-            )
-            drawCircle(
-                color = Color(0xFF2B2D36),
-                radius = 1.9.dp.toPx(),
-                center = Offset(armEnd.x + hsW * 0.20f, screwY),
-            )
-        }
-
-        // 5. Calotta superiore dello snodo cardanico (copre l'innesto del tubo)
-        val gimbalR = baseR * 0.56f
-        drawCircle(
-            brush = Brush.linearGradient(
-                colors = listOf(Color(0xFF7B7F8D), Color(0xFF323540)),
-                start = Offset(pivot.x - gimbalR, pivot.y - gimbalR),
-                end = Offset(pivot.x + gimbalR, pivot.y + gimbalR),
+                center = Offset(thumbX, y),
+                radius = glowR,
             ),
-            radius = gimbalR,
-            center = pivot,
+            radius = glowR,
+            center = Offset(thumbX, y),
         )
         drawCircle(
-            color = Color.White.copy(alpha = 0.30f),
-            radius = gimbalR,
-            center = pivot,
-            style = Stroke(width = 1.dp.toPx()),
-        )
-        val capR = baseR * 0.32f
-        drawCircle(
-            brush = Brush.linearGradient(
-                colors = listOf(Color(0xFFF3F5FA), Color(0xFF8B8F9E), Color(0xFF474A57)),
-                start = Offset(pivot.x - capR, pivot.y - capR),
-                end = Offset(pivot.x + capR, pivot.y + capR),
-            ),
-            radius = capR,
-            center = pivot,
+            color = NeonPurpleBright,
+            radius = thumbR,
+            center = Offset(thumbX, y),
         )
     }
 }
 
-/** Cerchio con bordo sottile attorno a un'icona azione (viola acceso quando [active]). */
+/** Cerchio sottile attorno a un'icona azione (bordo e leggero bagliore viola quando [active]). */
 @Composable
 private fun OutlineCircle(active: Boolean = false, content: @Composable () -> Unit) {
-    Surface(
-        shape = CircleShape,
-        color = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent,
-        border = BorderStroke(
-            width = if (active) 1.5.dp else 1.dp,
-            color = if (active) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.24f),
-        ),
-    ) {
-        content()
+    Box(contentAlignment = Alignment.Center) {
+        if (active) {
+            Canvas(Modifier.size(64.dp)) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            NeonPurple.copy(alpha = 0.28f),
+                            Color.Transparent,
+                        ),
+                    ),
+                )
+            }
+        }
+        Surface(
+            shape = CircleShape,
+            color = Color.Transparent,
+            border = BorderStroke(
+                width = 1.3.dp,
+                color = if (active) NeonPurple else Color(0xFF7B738A),
+            ),
+        ) {
+            content()
+        }
     }
 }
