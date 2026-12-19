@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -68,11 +69,14 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import it.michde.preezer.R
 import it.michde.preezer.data.Artist
 import it.michde.preezer.data.Track
 import kotlin.math.abs
@@ -83,12 +87,25 @@ import java.util.Locale
 
 @Composable
 fun Artwork(url: String?, modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(8.dp)) {
-    AsyncImage(
-        model = url,
-        contentDescription = null,
-        contentScale = ContentScale.Crop,
-        modifier = modifier.clip(shape).background(MaterialTheme.colorScheme.surfaceVariant),
-    )
+    val fallback = painterResource(R.drawable.art_fallback_cover)
+    if (url.isNullOrBlank()) {
+        Image(
+            painter = fallback,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = modifier.clip(shape).background(MaterialTheme.colorScheme.surfaceVariant),
+        )
+    } else {
+        AsyncImage(
+            model = url,
+            placeholder = fallback,
+            error = fallback,
+            fallback = fallback,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = modifier.clip(shape).background(MaterialTheme.colorScheme.surfaceVariant),
+        )
+    }
 }
 
 /** Card copertina + testo. Su TV il focus del telecomando la ingrandisce e la contorna. */
@@ -162,7 +179,7 @@ fun SectionTitle(text: String) {
     }
 }
 
-/** Hero in cima alla Home/Esplora: gradiente viola-magenta, etichetta MIX, FAB play bianco. */
+/** Hero in cima alla Home/Esplora: artwork olografico Nano Banana, etichetta MIX INFINITO, FAB play luminoso. */
 @Composable
 fun FlowHero(
     title: String,
@@ -173,32 +190,29 @@ fun FlowHero(
     Surface(
         onClick = onPlay,
         shape = RoundedCornerShape(28.dp),
-        color = Color(0xFF15101F),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+        color = Color(0xFF120724),
+        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
         modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.linearGradient(
-                        listOf(
-                            Color(0xFF3B1470),
-                            Color(0xFF8A2BE2),
-                            Color(0xFFC81E8A),
-                        ),
-                    ),
-                ),
-        ) {
+        Box(Modifier.fillMaxWidth()) {
+            Image(
+                painter = painterResource(R.drawable.bg_flow_hero),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize(),
+            )
+            // Leggero velo scuro a sinistra per mantenere il testo sempre nitidissimo sopra l'onda olografica.
             Box(
                 Modifier
-                    .size(170.dp)
-                    .align(Alignment.TopEnd)
+                    .matchParentSize()
                     .background(
-                        Brush.radialGradient(
-                            listOf(Color.White.copy(alpha = 0.24f), Color.Transparent),
+                        Brush.horizontalGradient(
+                            colorStops = arrayOf(
+                                0.00f to Color(0xFF0E051D).copy(alpha = 0.72f),
+                                0.55f to Color(0xFF140729).copy(alpha = 0.36f),
+                                1.00f to Color.Transparent,
+                            ),
                         ),
-                        CircleShape,
                     ),
             )
             Row(
@@ -206,7 +220,11 @@ fun FlowHero(
                 modifier = Modifier.fillMaxWidth().padding(20.dp),
             ) {
                 Column(Modifier.weight(1f)) {
-                    Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.20f)) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.30f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                    ) {
                         Text(
                             "MIX INFINITO",
                             style = MaterialTheme.typography.labelSmall,
@@ -228,20 +246,21 @@ fun FlowHero(
                     Text(
                         subtitle,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.88f),
+                        color = Color.White.copy(alpha = 0.90f),
                     )
                 }
                 Spacer(Modifier.width(16.dp))
                 Surface(
                     shape = CircleShape,
                     color = Color.White,
+                    shadowElevation = 10.dp,
                     modifier = Modifier.size(60.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            Icons.Play,
+                            Icons.PlayRounded,
                             contentDescription = title,
-                            tint = Color(0xFF5B1FB0),
+                            tint = Color(0xFF6B1FD4),
                             modifier = Modifier.size(34.dp),
                         )
                     }
@@ -251,35 +270,60 @@ fun FlowHero(
     }
 }
 
-/** Gradienti vivaci per le card dei mix casuali. */
+/** Gradienti vivaci associati agli sfondi illustrati Nano Banana per le card dei mix. */
 val MixViolet = listOf(Color(0xFF7B2FF7), Color(0xFFF107A3))
 val MixSunset = listOf(Color(0xFFFF5F6D), Color(0xFFFFC371))
 val MixOcean = listOf(Color(0xFF00C6FB), Color(0xFF005BEA))
 val MixLime = listOf(Color(0xFF11998E), Color(0xFF38EF7D))
 val MixFire = listOf(Color(0xFFF83600), Color(0xFFF9D423))
 
-/** Card colorata per un mix casuale: tocco = parte subito in shuffle. */
+fun mixArtworkFor(colors: List<Color>): Int = when (colors.firstOrNull()) {
+    MixSunset.first(), MixFire.first() -> R.drawable.bg_card_sunset
+    MixOcean.first() -> R.drawable.bg_card_ocean
+    MixLime.first() -> R.drawable.bg_card_emerald
+    else -> R.drawable.bg_card_violet
+}
+
+/** Card illustrata Nano Banana per un mix casuale: tocco = parte subito in shuffle. */
 @Composable
 fun MixCard(
     title: String,
     subtitle: String,
     colors: List<Color>,
-    modifier: Modifier = Modifier.width(200.dp),
+    modifier: Modifier = Modifier.width(206.dp),
     onClick: () -> Unit,
 ) {
+    val accent = colors.firstOrNull() ?: MaterialTheme.colorScheme.primary
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(20.dp),
-        color = Color.Transparent,
-        modifier = modifier.height(112.dp),
+        color = Color(0xFF130B22),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.50f)),
+        modifier = modifier.height(116.dp),
     ) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(Brush.linearGradient(colors))
-                .padding(14.dp),
-        ) {
-            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+        Box(Modifier.fillMaxSize()) {
+            Image(
+                painter = painterResource(mixArtworkFor(colors)),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize(),
+            )
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.Black.copy(alpha = 0.18f),
+                                Color.Black.copy(alpha = 0.68f),
+                            ),
+                        ),
+                    ),
+            )
+            Column(
+                Modifier.fillMaxSize().padding(14.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -300,7 +344,7 @@ fun MixCard(
                     }
                     Text(
                         "MIX",
-                        color = Color.White.copy(alpha = 0.92f),
+                        color = Color.White.copy(alpha = 0.94f),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = 1.4.sp,
@@ -317,7 +361,7 @@ fun MixCard(
                     )
                     Text(
                         subtitle,
-                        color = Color.White.copy(alpha = 0.86f),
+                        color = Color.White.copy(alpha = 0.88f),
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -328,7 +372,7 @@ fun MixCard(
     }
 }
 
-/** Banner a tutta larghezza per avviare un mix da una lista. */
+/** Banner illustrato Nano Banana a tutta larghezza per avviare un mix da una lista o artista. */
 @Composable
 fun MixBanner(
     title: String,
@@ -337,47 +381,108 @@ fun MixBanner(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    val accent = colors.firstOrNull() ?: MaterialTheme.colorScheme.primary
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(20.dp),
-        color = Color.Transparent,
+        color = Color(0xFF130B22),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.50f)),
         modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Brush.linearGradient(colors))
-                .padding(16.dp),
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = Color.White.copy(alpha = 0.22f),
-                modifier = Modifier.size(40.dp),
+        Box(Modifier.fillMaxWidth()) {
+            Image(
+                painter = painterResource(mixArtworkFor(colors)),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize(),
+            )
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                Color.Black.copy(alpha = 0.68f),
+                                Color.Black.copy(alpha = 0.35f),
+                            ),
+                        ),
+                    ),
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.Shuffle,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp),
+                Surface(
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.22f),
+                    modifier = Modifier.size(42.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Shuffle,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                    Text(
+                        title,
+                        color = Color.White,
+                        fontWeight = FontWeight.ExtraBold,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        subtitle,
+                        color = Color.White.copy(alpha = 0.88f),
+                        style = MaterialTheme.typography.bodySmall,
                     )
                 }
+                Icon(Icons.PlayRounded, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
             }
-            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                Text(
-                    title,
-                    color = Color.White,
-                    fontWeight = FontWeight.ExtraBold,
-                    style = MaterialTheme.typography.titleMedium,
+        }
+    }
+}
+
+/** Illustrazione olografica Nano Banana per schermate vuote (Preferiti, Ricerca, ecc.). */
+@Composable
+fun EmptyStateArt(title: String, subtitle: String) {
+    Centered {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(horizontal = 24.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = Color(0xFF0E071B),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)),
+                shadowElevation = 12.dp,
+                modifier = Modifier.size(148.dp),
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.art_fallback_cover),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
                 )
+            }
+            Spacer(Modifier.height(16.dp))
+            Text(
+                title,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.ExtraBold,
+                textAlign = TextAlign.Center,
+            )
+            if (subtitle.isNotBlank()) {
                 Text(
                     subtitle,
-                    color = Color.White.copy(alpha = 0.86f),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 6.dp),
                 )
             }
-            Icon(Icons.Play, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
         }
     }
 }

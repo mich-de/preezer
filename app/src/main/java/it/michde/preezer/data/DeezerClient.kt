@@ -180,6 +180,10 @@ class DeezerClient {
         return out.toList().sorted()
     }
 
+    /** song.getLyrics: testi sincronizzati (`LYRICS_SYNC_JSON`) o testo semplice (`LYRICS_TEXT`) via gw-light. */
+    suspend fun songLyricsJson(trackId: Long): JsonElement? =
+        if (arl.isBlank()) null else runCatching { gwCall("song.getLyrics", """{"sng_id":$trackId}""") }.getOrNull()
+
     /** Raccoglie ricorsivamente tutti gli id brano (`SNG_ID`/`sng_id`) presenti nell'albero JSON. */
     private fun collectIds(element: JsonElement, out: MutableSet<Long>) {
         when (element) {

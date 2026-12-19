@@ -14,8 +14,8 @@ android {
         applicationId = "it.michde.preezer"
         minSdk = 26
         targetSdk = 37
-        versionCode = 14
-        versionName = "1.8.3"
+        versionCode = 15
+        versionName = "1.9.0"
     }
 
     buildTypes {

@@ -78,6 +78,11 @@ object Icons {
         "M16,4h4v4M4,20L20,4M20,16v4h-4M14.5,14.5L20,20M4,4l5.5,5.5",
         1.8f,
     )
+    val LyricsThin = strokeIcon(
+        "M12,3a3,3 0 0,0 -3,3v5a3,3 0 0,0 6,0V6a3,3 0 0,0 -3,-3z" +
+            "M19,10v1a7,7 0 0,1 -14,0v-1M12,18v3M8,21h8",
+        1.85f,
+    )
 
     private fun icon(path: String) = ImageVector.Builder(
         defaultWidth = 24.dp,

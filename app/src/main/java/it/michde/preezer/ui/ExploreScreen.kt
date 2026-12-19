@@ -1,5 +1,7 @@
 package it.michde.preezer.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -36,10 +38,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import it.michde.preezer.R
 import it.michde.preezer.data.Album
 import it.michde.preezer.data.Chart
 import it.michde.preezer.data.Genre
@@ -147,7 +153,11 @@ fun ExploreScreen(actions: Actions) {
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         items(d.genres, key = { it.id }) { g ->
-                            GenreCard(g.name, genreColors[(g.id % genreColors.size).toInt()]) {
+                            GenreCard(
+                                name = g.name,
+                                color = genreColors[(g.id % genreColors.size).toInt()],
+                                bgRes = genreArtworks[(g.id % genreArtworks.size).toInt()],
+                            ) {
                                 actions.vm.open(Screen.GenreDetail(g.id, g.name))
                             }
                         }
@@ -268,25 +278,49 @@ private fun NewReleasesSection(
     }
 }
 
-/** Card genere a colore pieno con testo bianco centrato. */
+private val genreArtworks = listOf(
+    R.drawable.bg_card_violet,
+    R.drawable.bg_card_sunset,
+    R.drawable.bg_card_ocean,
+    R.drawable.bg_card_emerald,
+)
+
+/** Card genere con sfondo olografico Nano Banana e testo bianco centrato. */
 @Composable
-private fun GenreCard(name: String, color: Color, onClick: () -> Unit) {
+private fun GenreCard(name: String, color: Color, bgRes: Int, onClick: () -> Unit) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .width(150.dp)
-            .height(90.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(color)
+            .width(156.dp)
+            .height(94.dp)
+            .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick),
     ) {
+        Image(
+            painter = painterResource(bgRes),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.matchParentSize(),
+        )
+        Box(
+            Modifier
+                .matchParentSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            color.copy(alpha = 0.25f),
+                            Color.Black.copy(alpha = 0.62f),
+                        ),
+                    ),
+                ),
+        )
         Text(
             name,
             color = Color.White,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.ExtraBold,
             style = MaterialTheme.typography.titleMedium,
             textAlign = TextAlign.Center,
-            modifier = Modifier.padding(8.dp),
+            modifier = Modifier.padding(10.dp),
         )
     }
 }

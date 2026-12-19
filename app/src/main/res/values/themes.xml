@@ -4,6 +4,6 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
-    <color name="window_background">#FF101418</color>
-    <color name="ic_launcher_background">#FF0E6E73</color>
+    <color name="window_background">#FF0A0612</color>
+    <color name="ic_launcher_background">#FF120724</color>
 </resources>

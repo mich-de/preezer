@@ -18,6 +18,7 @@ import it.michde.preezer.data.ImportStore
 import it.michde.preezer.data.ImportedList
 import it.michde.preezer.data.ImportedSong
 import it.michde.preezer.data.LocalUserStore
+import it.michde.preezer.data.LyricsRepository
 import it.michde.preezer.data.Playlist
 import it.michde.preezer.data.PreezerBackup
 import it.michde.preezer.data.ShazamAuth
@@ -93,6 +94,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val player = PlaybackEngine.get(app)
     val api = player.api
     val client = player.client
+    val lyrics = LyricsRepository(client)
 
     private val prefs = app.getSharedPreferences("preezer", Context.MODE_PRIVATE)
     private val userStore = LocalUserStore(app)

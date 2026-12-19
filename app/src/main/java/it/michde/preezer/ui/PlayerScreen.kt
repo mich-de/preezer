@@ -1,5 +1,6 @@
 package it.michde.preezer.ui
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -43,6 +44,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -70,7 +72,9 @@ import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import it.michde.preezer.R
 import it.michde.preezer.data.Artist
+import it.michde.preezer.data.TrackLyrics
 import kotlin.math.abs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 private val NeonPurple = Color(0xFFA03EFF)
@@ -108,6 +112,29 @@ fun PlayerScreen(
     var isCoverDragging by remember(track.id) { mutableStateOf(false) }
     var coverCrossed by remember(track.id) { mutableStateOf(false) }
     var heartBurst by remember { mutableStateOf(false) }
+    var karaokeOpen by rememberSaveable { mutableStateOf(false) }
+    var lyricsState by remember(track.id) {
+        mutableStateOf<Load<TrackLyrics?>>(
+            vm.lyrics.cached(track.id)?.let { Load.Ready(it) } ?: Load.Loading,
+        )
+    }
+
+    // Pre-carica i testi sincronizzati (Deezer gw-light -> fallback LRCLIB) a ogni cambio brano.
+    LaunchedEffect(track.id) {
+        val cached = vm.lyrics.cached(track.id)
+        if (cached != null) {
+            lyricsState = Load.Ready(cached)
+            return@LaunchedEffect
+        }
+        lyricsState = Load.Loading
+        lyricsState = try {
+            Load.Ready(vm.lyrics.getLyrics(track))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Load.Failed(e.userMessage())
+        }
+    }
 
     // Rotazione continua con inerzia morbida: accelera in play e decelera fino a fermarsi in pausa senza resettare l'angolo.
     var discAngle by remember(track.id) { mutableFloatStateOf(0f) }
@@ -151,12 +178,13 @@ fun PlayerScreen(
         }
     }
 
-    // Posizione a polling; l'ultima lettura prima del break copre pause e seek.
-    LaunchedEffect(vm.player.isPlaying, track.id) {
+    // Posizione ad alta frequenza (33 ms ~30fps in modalità Karaoke per sweep laser fluido, 200 ms sul vinile).
+    LaunchedEffect(vm.player.isPlaying, track.id, karaokeOpen) {
+        val stepMs = if (karaokeOpen) 33L else 200L
         while (true) {
             pos = vm.player.positionMs()
             if (!vm.player.isPlaying) break
-            delay(250)
+            delay(stepMs)
         }
     }
 
@@ -202,7 +230,8 @@ fun PlayerScreen(
                     ),
                 ),
             )
-            .pointerInput(onCollapse) {
+            .pointerInput(onCollapse, karaokeOpen) {
+                if (karaokeOpen) return@pointerInput
                 detectVerticalDragGestures(
                     onDragStart = { isDismissDragging = true },
                     onVerticalDrag = { change, dragAmount ->
@@ -257,8 +286,34 @@ fun PlayerScreen(
                     .background(Color.White.copy(alpha = 0.24f)),
             )
 
-            // Riga in alto: chevron sottile + etichetta BRANO e titolo album.
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            // Riga in alto: chevron sottile + etichetta BRANO / KARAOKE LIVE e titolo album (trascinabile giù anche in Karaoke).
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(onCollapse, karaokeOpen) {
+                        if (!karaokeOpen) return@pointerInput
+                        detectVerticalDragGestures(
+                            onDragStart = { isDismissDragging = true },
+                            onVerticalDrag = { change, dragAmount ->
+                                if (dragAmount > 0f || dismissDrag > 0f) {
+                                    change.consume()
+                                    dismissDrag = (dismissDrag + dragAmount).coerceAtLeast(0f)
+                                }
+                            },
+                            onDragEnd = {
+                                isDismissDragging = false
+                                val close = dismissDrag > dismissThreshold
+                                dismissDrag = 0f
+                                if (close) onCollapse()
+                            },
+                            onDragCancel = {
+                                isDismissDragging = false
+                                dismissDrag = 0f
+                            },
+                        )
+                    },
+            ) {
                 IconButton(onClick = onCollapse) {
                     Icon(
                         Icons.ChevronDownThin,
@@ -272,11 +327,15 @@ fun PlayerScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        if (vm.player.isFullTrack) "BRANO" else "ANTEPRIMA 30 S",
+                        when {
+                            karaokeOpen -> "KARAOKE LIVE"
+                            vm.player.isFullTrack -> "BRANO"
+                            else -> "ANTEPRIMA 30 S"
+                        },
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.SemiBold,
                         letterSpacing = 1.8.sp,
-                        color = MutedLabel,
+                        color = if (karaokeOpen) Color(0xFF00F0FF) else MutedLabel,
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
@@ -291,14 +350,31 @@ fun PlayerScreen(
                 Spacer(Modifier.size(48.dp))
             }
 
-            // Giradischi Picture-Disc 3D con copertina a tutta superficie e braccetto metallico fotorealistico.
-            BoxWithConstraints(
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(vertical = 2.dp),
-                contentAlignment = Alignment.Center,
-            ) {
+            // Palco centrale: transizione fluida tra Giradischi Picture-Disc 3D e Karaoke Olografico in tempo reale.
+            Crossfade(
+                targetState = karaokeOpen,
+                animationSpec = tween(320),
+                label = "vinylOrKaraoke",
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 2.dp),
+            ) { showKaraoke ->
+                if (showKaraoke) {
+                    KaraokeStage(
+                        lyricsState = lyricsState,
+                        coverUrl = track.album?.coverXl ?: track.album?.coverMedium,
+                        discAngle = discAngle,
+                        posMs = pos,
+                        isPlaying = vm.player.isPlaying,
+                        onSeekMs = { targetMs ->
+                            pos = targetMs
+                            vm.player.seekTo(targetMs)
+                        },
+                        modifier = Modifier.fillMaxSize().padding(vertical = 4.dp),
+                    )
+                } else {
+                    BoxWithConstraints(
+                        Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
                 val stageSize: Dp = min(min(maxWidth, maxHeight), 392.dp)
                 val discSize: Dp = stageSize * 0.86f
                 val discShiftX: Dp = -stageSize * 0.015f
@@ -477,10 +553,12 @@ fun PlayerScreen(
                         }
                     }
                 }
+                    }
+                }
             }
 
             Spacer(Modifier.height(6.dp))
-            // Tre pulsanti azione circolari a tratto sottile (Cuore viola, Download, Apri esterno).
+            // Quattro pulsanti azione circolari a tratto sottile (Cuore, Karaoke Live, Download, Apri esterno).
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.Center,
@@ -496,7 +574,32 @@ fun PlayerScreen(
                         )
                     }
                 }
-                Spacer(Modifier.size(20.dp))
+                Spacer(Modifier.size(16.dp))
+                val hasSyncedLyrics = (lyricsState as? Load.Ready)?.value?.synced == true
+                OutlineCircle(
+                    active = karaokeOpen,
+                    accentColor = Color(0xFF00E5FF),
+                ) {
+                    IconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            karaokeOpen = !karaokeOpen
+                        },
+                        modifier = Modifier.size(52.dp),
+                    ) {
+                        Icon(
+                            Icons.LyricsThin,
+                            contentDescription = "Karaoke Lyrics",
+                            tint = when {
+                                karaokeOpen -> Color(0xFF00F0FF)
+                                hasSyncedLyrics -> NeonPurpleBright
+                                else -> Color.White.copy(alpha = 0.78f)
+                            },
+                            modifier = Modifier.size(23.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.size(16.dp))
                 OutlineCircle(active = downloaded) {
                     IconButton(
                         onClick = { vm.download(track) },
@@ -524,7 +627,7 @@ fun PlayerScreen(
                         }
                     }
                 }
-                Spacer(Modifier.size(20.dp))
+                Spacer(Modifier.size(16.dp))
                 OutlineCircle(active = false) {
                     IconButton(onClick = { onOpen(DeezerLink.Track, track.id) }, modifier = Modifier.size(52.dp)) {
                         Icon(
@@ -790,16 +893,20 @@ private fun NeonSeekBar(
     }
 }
 
-/** Cerchio sottile attorno a un'icona azione (bordo e leggero bagliore viola quando [active]). */
+/** Cerchio sottile attorno a un'icona azione (bordo e leggero bagliore quando [active]). */
 @Composable
-private fun OutlineCircle(active: Boolean = false, content: @Composable () -> Unit) {
+private fun OutlineCircle(
+    active: Boolean = false,
+    accentColor: Color = NeonPurple,
+    content: @Composable () -> Unit,
+) {
     Box(contentAlignment = Alignment.Center) {
         if (active) {
             Canvas(Modifier.size(64.dp)) {
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            NeonPurple.copy(alpha = 0.28f),
+                            accentColor.copy(alpha = 0.30f),
                             Color.Transparent,
                         ),
                     ),
@@ -811,7 +918,7 @@ private fun OutlineCircle(active: Boolean = false, content: @Composable () -> Un
             color = Color.Transparent,
             border = BorderStroke(
                 width = 1.3.dp,
-                color = if (active) NeonPurple else Color(0xFF7B738A),
+                color = if (active) accentColor else Color(0xFF7B738A),
             ),
         ) {
             content()

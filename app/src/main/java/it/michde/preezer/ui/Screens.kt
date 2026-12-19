@@ -282,9 +282,10 @@ private fun SearchScreen(a: Actions) {
             }
         }
         when (val s = vm.search) {
-            Load.Idle -> Centered {
-                Text("Scrivi almeno 2 caratteri", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            Load.Idle -> EmptyStateArt(
+                title = "Esplora il catalogo",
+                subtitle = "Scrivi almeno 2 caratteri per cercare brani, artisti, album o playlist.",
+            )
             Load.Loading -> Centered { CircularProgressIndicator() }
             is Load.Failed -> ErrorMessage(s.message) { vm.refreshSearch() }
             is Load.Ready -> RefreshBox(
@@ -306,7 +307,10 @@ private fun SearchResultsView(r: SearchResults, kind: SearchKind, a: Actions) {
         SearchKind.Playlists -> r.playlists.isEmpty()
     }
     if (empty) {
-        Centered { Text("Nessun risultato", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        EmptyStateArt(
+            title = "Nessun risultato",
+            subtitle = "Prova con un altro titolo o cambia filtro qui sopra.",
+        )
         return
     }
     if (kind == SearchKind.Tracks) {

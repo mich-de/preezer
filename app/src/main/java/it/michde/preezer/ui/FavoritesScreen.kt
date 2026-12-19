@@ -33,21 +33,10 @@ fun FavoritesScreen(actions: Actions) {
         if (tracks.isEmpty()) {
             LazyColumn(Modifier.fillMaxSize(), state = rememberLazyListState()) {
                 item {
-                    Centered {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                "Nessun preferito ancora",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.ExtraBold,
-                            )
-                            Text(
-                                "Tocca il cuore o scorri a sinistra su un brano per salvarlo qui.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 4.dp),
-                            )
-                        }
-                    }
+                    EmptyStateArt(
+                        title = "Nessun preferito ancora",
+                        subtitle = "Tocca il cuore o scorri a sinistra su un brano per salvarlo qui.",
+                    )
                 }
             }
             return@Loader
