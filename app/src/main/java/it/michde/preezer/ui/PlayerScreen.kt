@@ -1,11 +1,17 @@
 package it.michde.preezer.ui
 
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -28,6 +34,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -72,6 +79,7 @@ import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import it.michde.preezer.R
 import it.michde.preezer.data.Artist
+import it.michde.preezer.data.LyricsParser
 import it.michde.preezer.data.TrackLyrics
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
@@ -103,16 +111,32 @@ fun PlayerScreen(
 
     val density = LocalDensity.current
     val dismissThreshold = with(density) { 104.dp.toPx() }
+    val openLyricsThreshold = with(density) { 68.dp.toPx() }
+    val maxUpPull = with(density) { 40.dp.toPx() }
     val backSlidePx = with(density) { 140.dp.toPx() }
     val coverThreshold = with(density) { 68.dp.toPx() }
     val maxCoverDrag = with(density) { 180.dp.toPx() }
     var dismissDrag by remember { mutableFloatStateOf(0f) }
     var isDismissDragging by remember { mutableStateOf(false) }
+    var upPullCrossed by remember { mutableStateOf(false) }
     var coverDrag by remember(track.id) { mutableFloatStateOf(0f) }
     var isCoverDragging by remember(track.id) { mutableStateOf(false) }
     var coverCrossed by remember(track.id) { mutableStateOf(false) }
     var heartBurst by remember { mutableStateOf(false) }
     var karaokeOpen by rememberSaveable { mutableStateOf(false) }
+    var karaokeFullScreen by rememberSaveable { mutableStateOf(false) }
+    var fullKaraokeBackProgress by remember { mutableFloatStateOf(0f) }
+
+    // Tasto/gesto indietro: se le lyrics sono a pieno schermo torna prima al player, senza chiuderlo tutto.
+    PredictiveBackHandler(enabled = karaokeFullScreen) { progress ->
+        try {
+            progress.collect { event -> fullKaraokeBackProgress = event.progress }
+            fullKaraokeBackProgress = 0f
+            karaokeFullScreen = false
+        } catch (_: CancellationException) {
+            fullKaraokeBackProgress = 0f
+        }
+    }
     var lyricsState by remember(track.id) {
         mutableStateOf<Load<TrackLyrics?>>(
             vm.lyrics.cached(track.id)?.let { Load.Ready(it) } ?: Load.Loading,
@@ -179,8 +203,9 @@ fun PlayerScreen(
     }
 
     // Posizione ad alta frequenza (33 ms ~30fps in modalità Karaoke per sweep laser fluido, 200 ms sul vinile).
-    LaunchedEffect(vm.player.isPlaying, track.id, karaokeOpen) {
-        val stepMs = if (karaokeOpen) 33L else 200L
+    val highFreqClock = karaokeOpen || karaokeFullScreen
+    LaunchedEffect(vm.player.isPlaying, track.id, highFreqClock) {
+        val stepMs = if (highFreqClock) 33L else 200L
         while (true) {
             pos = vm.player.positionMs()
             if (!vm.player.isPlaying) break
@@ -203,13 +228,15 @@ fun PlayerScreen(
         label = "tonearmAngle",
     )
 
-    val totalTranslateY = animatedDismiss + backProgress * backSlidePx
+    val visualOffsetY = if (animatedDismiss >= 0f) animatedDismiss else (animatedDismiss * 0.45f).coerceAtLeast(-maxUpPull)
+    val totalTranslateY = visualOffsetY + backProgress * backSlidePx
     val sheetCorner = if (totalTranslateY > 4f || backProgress > 0.01f) 28.dp else 0.dp
     val sheetScale = 1f - (backProgress * 0.06f)
     val favorite = track.id in vm.favoriteIds
     val downloaded = track.id in vm.downloadedIds
     val downloading = track.id in vm.downloadingIds
 
+    Box(Modifier.fillMaxSize()) {
     Box(
         Modifier
             .fillMaxSize()
@@ -230,25 +257,36 @@ fun PlayerScreen(
                     ),
                 ),
             )
-            .pointerInput(onCollapse, karaokeOpen) {
-                if (karaokeOpen) return@pointerInput
+            .pointerInput(onCollapse, karaokeOpen, karaokeFullScreen) {
+                if (karaokeOpen || karaokeFullScreen) return@pointerInput
                 detectVerticalDragGestures(
-                    onDragStart = { isDismissDragging = true },
+                    onDragStart = {
+                        isDismissDragging = true
+                        upPullCrossed = false
+                    },
                     onVerticalDrag = { change, dragAmount ->
-                        if (dragAmount > 0f || dismissDrag > 0f) {
-                            change.consume()
-                            dismissDrag = (dismissDrag + dragAmount).coerceAtLeast(0f)
+                        change.consume()
+                        dismissDrag += dragAmount
+                        val nowUp = dismissDrag <= -openLyricsThreshold
+                        if (nowUp && !upPullCrossed) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         }
+                        upPullCrossed = nowUp
                     },
                     onDragEnd = {
                         isDismissDragging = false
-                        val close = dismissDrag > dismissThreshold
+                        val finalDrag = dismissDrag
                         dismissDrag = 0f
-                        if (close) onCollapse()
+                        upPullCrossed = false
+                        when {
+                            finalDrag > dismissThreshold -> onCollapse()
+                            finalDrag <= -openLyricsThreshold -> karaokeFullScreen = true
+                        }
                     },
                     onDragCancel = {
                         isDismissDragging = false
                         dismissDrag = 0f
+                        upPullCrossed = false
                     },
                 )
             },
@@ -364,6 +402,9 @@ fun PlayerScreen(
                         discAngle = discAngle,
                         posMs = pos,
                         isPlaying = vm.player.isPlaying,
+                        onToggleFullScreen = { wantFull ->
+                            if (wantFull) karaokeFullScreen = true
+                        },
                         onSeekMs = { targetMs ->
                             pos = targetMs
                             vm.player.seekTo(targetMs)
@@ -793,7 +834,103 @@ fun PlayerScreen(
                     )
                 }
             }
+
+            // Pillola inferiore gesture: scorri verso l'alto (o tocca) per aprire le Lyrics Karaoke a PIENO SCHERMO.
+            val previewLyrics = (lyricsState as? Load.Ready)?.value
+            val previewLine = remember(previewLyrics, pos / 250) {
+                if (previewLyrics != null && previewLyrics.synced && previewLyrics.lines.isNotEmpty()) {
+                    val idx = LyricsParser.activeLineIndex(previewLyrics.lines, pos).coerceAtLeast(0)
+                    previewLyrics.lines.getOrNull(idx)?.text
+                } else {
+                    null
+                }
+            }
+            Surface(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    karaokeFullScreen = true
+                },
+                shape = CircleShape,
+                color = Color(0xFF170B2E).copy(alpha = 0.85f),
+                border = BorderStroke(1.dp, Color(0xFF00F0FF).copy(alpha = 0.30f)),
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .padding(top = 2.dp)
+                    .pointerInput(Unit) {
+                        var pullUp = 0f
+                        detectVerticalDragGestures(
+                            onDragStart = { pullUp = 0f },
+                            onVerticalDrag = { change, amount ->
+                                change.consume()
+                                pullUp += amount
+                            },
+                            onDragEnd = {
+                                if (pullUp <= -openLyricsThreshold * 0.55f) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    karaokeFullScreen = true
+                                }
+                                pullUp = 0f
+                            },
+                        )
+                    },
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                ) {
+                    Icon(
+                        Icons.LyricsThin,
+                        contentDescription = null,
+                        tint = Color(0xFF00F0FF),
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        previewLine?.takeIf { it.isNotBlank() } ?: "Scorri su per Karaoke a pieno schermo",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White.copy(alpha = 0.88f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Icon(
+                        Icons.FullscreenThin,
+                        contentDescription = null,
+                        tint = Color(0xFF00F0FF).copy(alpha = 0.8f),
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
         }
+    }
+
+    // Overlay Karaoke immersivo a PIENO SCHERMO (scorre dal basso con swipe-up / pinch-out).
+    AnimatedVisibility(
+        visible = karaokeFullScreen,
+        enter = slideInVertically(initialOffsetY = { it }) + fadeIn(tween(220)),
+        exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(tween(200)),
+    ) {
+        FullScreenKaraokeOverlay(
+            track = track,
+            lyricsState = lyricsState,
+            discAngle = discAngle,
+            posMs = pos,
+            durationMs = duration,
+            isPlaying = vm.player.isPlaying,
+            isBuffering = vm.player.isBuffering,
+            backProgress = fullKaraokeBackProgress,
+            onTogglePlay = { vm.player.toggle() },
+            onNext = { vm.player.next() },
+            onPrevious = { vm.player.previous() },
+            onSeekMs = { targetMs ->
+                pos = targetMs
+                vm.player.seekTo(targetMs)
+            },
+            onExitFullScreen = { karaokeFullScreen = false },
+        )
+    }
     }
 }
 

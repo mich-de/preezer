@@ -83,6 +83,14 @@ object Icons {
             "M19,10v1a7,7 0 0,1 -14,0v-1M12,18v3M8,21h8",
         1.85f,
     )
+    val FullscreenThin = strokeIcon(
+        "M4,9V4h5M20,9V4h-5M4,15v5h5M20,15v5h-5",
+        1.85f,
+    )
+    val FullscreenExitThin = strokeIcon(
+        "M9,4v5H4M15,4v5h5M9,20v-5H4M15,20v-5h5",
+        1.85f,
+    )
 
     private fun icon(path: String) = ImageVector.Builder(
         defaultWidth = 24.dp,

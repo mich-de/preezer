@@ -3,11 +3,17 @@ package it.michde.preezer.ui
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -15,19 +21,24 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -36,6 +47,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -45,11 +57,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -58,12 +72,14 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import it.michde.preezer.R
 import it.michde.preezer.data.LyricLine
 import it.michde.preezer.data.LyricsParser
+import it.michde.preezer.data.Track
 import it.michde.preezer.data.TrackLyrics
 import kotlin.math.abs
 import kotlin.math.sin
@@ -73,10 +89,341 @@ private val CyberViolet = Color(0xFFB45CFF)
 private val CyberMagenta = Color(0xFFFF2E93)
 
 /**
- * Palco olografico futuristico per Lyrics Karaoke in tempo reale:
+ * Gesture pinch a due dita (senza interferire con lo scroll verticale a un dito della LazyColumn):
+ * - allarga con due dita (pinch-out) -> entra a pieno schermo;
+ * - stringi con due dita (pinch-in) -> esce dal pieno schermo.
+ */
+private fun Modifier.pinchFullScreenGesture(
+    isFullScreen: Boolean,
+    onChangeFullScreen: (Boolean) -> Unit,
+): Modifier = pointerInput(isFullScreen) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false)
+        var zoomAcc = 1f
+        var triggered = false
+        do {
+            val event = awaitPointerEvent()
+            if (event.changes.count { it.pressed } >= 2 && !triggered) {
+                val z = event.calculateZoom()
+                zoomAcc *= z
+                event.changes.forEach { it.consume() }
+                if (!isFullScreen && zoomAcc > 1.20f) {
+                    triggered = true
+                    onChangeFullScreen(true)
+                } else if (isFullScreen && zoomAcc < 0.82f) {
+                    triggered = true
+                    onChangeFullScreen(false)
+                }
+            }
+        } while (event.changes.any { it.pressed })
+    }
+}
+
+/**
+ * Overlay Karaoke immersivo a PIENO SCHERMO:
+ * - occupa il 100% dello schermo con caratteri giganti, sfondo olografico 3D e barra laser inferiore;
+ * - gesture: swipe giù dall'intestazione o pinch-in a due dita per tornare al giradischi;
+ *   swipe orizzontale sull'intestazione per cambiare brano; tocco su una riga per saltare a quel punto.
+ */
+@Composable
+fun FullScreenKaraokeOverlay(
+    track: Track,
+    lyricsState: Load<TrackLyrics?>,
+    discAngle: Float,
+    posMs: Long,
+    durationMs: Long,
+    isPlaying: Boolean,
+    isBuffering: Boolean,
+    backProgress: Float = 0f,
+    onTogglePlay: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onSeekMs: (Long) -> Unit,
+    onExitFullScreen: () -> Unit,
+) {
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val dismissThreshold = with(density) { 92.dp.toPx() }
+    val skipThreshold = with(density) { 64.dp.toPx() }
+    val backSlidePx = with(density) { 130.dp.toPx() }
+
+    var dragDown by remember { mutableFloatStateOf(0f) }
+    var draggingDown by remember { mutableStateOf(false) }
+    var headerDragX by remember(track.id) { mutableFloatStateOf(0f) }
+    var headerCrossed by remember(track.id) { mutableStateOf(false) }
+
+    val animDown by animateFloatAsState(
+        targetValue = dragDown,
+        animationSpec = if (draggingDown) tween(0) else spring(stiffness = Spring.StiffnessMediumLow),
+        label = "fullKaraokeDismiss",
+    )
+
+    val totalY = animDown + backProgress * backSlidePx
+    val corner = if (totalY > 4f || backProgress > 0.01f) 28.dp else 0.dp
+    val scale = 1f - backProgress * 0.05f
+    val progress = if (durationMs > 0) (posMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                translationY = totalY
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(RoundedCornerShape(topStart = corner, topEnd = corner))
+            .background(Color(0xFF07030E))
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color(0xFF1E0B3B),
+                        Color(0xFF0E051E),
+                        Color(0xFF06030C),
+                    ),
+                ),
+            ),
+    ) {
+        // Palco Karaoke a tutto schermo (senza bordo arrotondato esterno).
+        KaraokeStage(
+            lyricsState = lyricsState,
+            coverUrl = track.album?.coverXl ?: track.album?.coverMedium,
+            discAngle = discAngle,
+            posMs = posMs,
+            isPlaying = isPlaying,
+            fullScreen = true,
+            onToggleFullScreen = { wantFull ->
+                if (!wantFull) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onExitFullScreen()
+                }
+            },
+            onSeekMs = onSeekMs,
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        // Intestazione flottante compatta in alto: swipe giù = esci dal pieno schermo, swipe sinistra/destra = cambia brano.
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.00f to Color(0xFF0C051A).copy(alpha = 0.96f),
+                            0.75f to Color(0xFF0C051A).copy(alpha = 0.78f),
+                            1.00f to Color.Transparent,
+                        ),
+                    ),
+                )
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .pointerInput(onExitFullScreen) {
+                    detectVerticalDragGestures(
+                        onDragStart = { draggingDown = true },
+                        onVerticalDrag = { change, amount ->
+                            if (amount > 0f || dragDown > 0f) {
+                                change.consume()
+                                dragDown = (dragDown + amount).coerceAtLeast(0f)
+                            }
+                        },
+                        onDragEnd = {
+                            draggingDown = false
+                            val close = dragDown >= dismissThreshold
+                            dragDown = 0f
+                            if (close) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onExitFullScreen()
+                            }
+                        },
+                        onDragCancel = {
+                            draggingDown = false
+                            dragDown = 0f
+                        },
+                    )
+                }
+                .pointerInput(track.id) {
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            headerDragX = 0f
+                            headerCrossed = false
+                        },
+                        onHorizontalDrag = { change, amount ->
+                            change.consume()
+                            headerDragX = (headerDragX + amount).coerceIn(-skipThreshold * 1.8f, skipThreshold * 1.8f)
+                            val now = abs(headerDragX) >= skipThreshold
+                            if (now && !headerCrossed) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            headerCrossed = now
+                        },
+                        onDragEnd = {
+                            val fx = headerDragX
+                            headerDragX = 0f
+                            headerCrossed = false
+                            when {
+                                fx <= -skipThreshold -> onNext()
+                                fx >= skipThreshold -> onPrevious()
+                            }
+                        },
+                        onDragCancel = {
+                            headerDragX = 0f
+                            headerCrossed = false
+                        },
+                    )
+                }
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        ) {
+            // Pillola drag per tirare giù e uscire dallo schermo intero.
+            Box(
+                Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .padding(bottom = 8.dp)
+                    .size(width = 44.dp, height = 4.dp)
+                    .clip(CircleShape)
+                    .background(CyberCyan.copy(alpha = 0.45f)),
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer { translationX = headerDragX * 0.45f },
+            ) {
+                IconButton(onClick = onExitFullScreen) {
+                    Icon(
+                        Icons.ChevronDownThin,
+                        contentDescription = "Torna al giradischi",
+                        tint = Color.White,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
+                // Mini-vinile rotante della traccia corrente
+                Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
+                    Artwork(
+                        url = track.album?.coverMedium ?: track.album?.coverXl,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { rotationZ = discAngle },
+                        shape = CircleShape,
+                    )
+                    Image(
+                        painter = painterResource(R.drawable.vinyl_overlay),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                    Text(
+                        track.displayTitle,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        track.artist?.name.orEmpty(),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = CyberCyan,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Surface(
+                    onClick = onTogglePlay,
+                    shape = CircleShape,
+                    color = CyberViolet.copy(alpha = 0.28f),
+                    border = BorderStroke(1.dp, CyberCyan.copy(alpha = 0.55f)),
+                    modifier = Modifier.size(44.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (isBuffering) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        } else {
+                            Icon(
+                                if (isPlaying) Icons.PauseRounded else Icons.PlayRounded,
+                                contentDescription = "Play/Pausa",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.width(4.dp))
+                IconButton(onClick = onExitFullScreen) {
+                    Icon(
+                        Icons.FullscreenExitThin,
+                        contentDescription = "Riduci schermo intero",
+                        tint = CyberCyan,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+        }
+
+        // Sottile barra laser di avanzamento del brano sul bordo inferiore dello schermo.
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomCenter)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, Color(0xFF080312).copy(alpha = 0.92f)),
+                    ),
+                )
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(formatDuration((posMs / 1000).toInt()), fontSize = 11.sp, color = Color.White.copy(alpha = 0.55f))
+                Text(
+                    "Scorri giù o pizzica per il vinile",
+                    fontSize = 11.sp,
+                    color = CyberCyan.copy(alpha = 0.55f),
+                )
+                Text(formatDuration((durationMs / 1000).toInt()), fontSize = 11.sp, color = Color.White.copy(alpha = 0.55f))
+            }
+            Spacer(Modifier.height(4.dp))
+            Canvas(Modifier.fillMaxWidth().height(4.dp)) {
+                val y = size.height / 2f
+                drawLine(
+                    color = Color.White.copy(alpha = 0.14f),
+                    start = Offset(0f, y),
+                    end = Offset(size.width, y),
+                    strokeWidth = 3.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+                val endX = size.width * progress
+                if (endX > 1f) {
+                    drawLine(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(CyberCyan, CyberViolet, CyberMagenta),
+                            startX = 0f,
+                            endX = endX,
+                        ),
+                        start = Offset(0f, y),
+                        end = Offset(endX, y),
+                        strokeWidth = 3.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Palco olografico futuristico per Lyrics Karaoke in tempo reale (sia in riquadro che a pieno schermo):
  * - griglia prospettica neon animata + disco picture-disc olografico sullo sfondo;
  * - sweep laser lettera-per-lettera sincronizzato alla voce con bagliore ciano-viola-magenta;
- * - profondità 3D sulle righe passate/future e salto temporale (seek) toccando qualsiasi riga.
+ * - gesture pinch-out / pinch-in a due dita per passare a/da pieno schermo.
  */
 @Composable
 fun KaraokeStage(
@@ -87,11 +434,12 @@ fun KaraokeStage(
     isPlaying: Boolean,
     onSeekMs: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    fullScreen: Boolean = false,
+    onToggleFullScreen: ((Boolean) -> Unit)? = null,
 ) {
     val haptic = LocalHapticFeedback.current
     var holoPhase by remember { mutableFloatStateOf(0f) }
 
-    // Animazione fluida della griglia olografica e della scanline quando il brano suona.
     LaunchedEffect(isPlaying) {
         if (!isPlaying) return@LaunchedEffect
         var last = withFrameNanos { it }
@@ -103,10 +451,11 @@ fun KaraokeStage(
         }
     }
 
-    Surface(
-        shape = RoundedCornerShape(28.dp),
-        color = Color(0xFF0B0517).copy(alpha = 0.82f),
-        border = BorderStroke(
+    val shape = if (fullScreen) RectangleShape else RoundedCornerShape(28.dp)
+    val border = if (fullScreen) {
+        null
+    } else {
+        BorderStroke(
             width = 1.2.dp,
             brush = Brush.linearGradient(
                 listOf(
@@ -115,8 +464,25 @@ fun KaraokeStage(
                     CyberMagenta.copy(alpha = 0.45f),
                 ),
             ),
-        ),
-        modifier = modifier.fillMaxSize(),
+        )
+    }
+
+    Surface(
+        shape = shape,
+        color = if (fullScreen) Color.Transparent else Color(0xFF0B0517).copy(alpha = 0.82f),
+        border = border,
+        modifier = modifier
+            .fillMaxSize()
+            .then(
+                if (onToggleFullScreen != null) {
+                    Modifier.pinchFullScreenGesture(fullScreen) { target ->
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onToggleFullScreen(target)
+                    }
+                } else {
+                    Modifier
+                },
+            ),
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val stageHeight = maxHeight
@@ -126,9 +492,9 @@ fun KaraokeStage(
             Box(
                 Modifier
                     .align(Alignment.Center)
-                    .fillMaxSize(0.76f)
+                    .fillMaxSize(if (fullScreen) 0.84f else 0.76f)
                     .aspectRatio(1f)
-                    .graphicsLayer { alpha = 0.15f },
+                    .graphicsLayer { alpha = if (fullScreen) 0.13f else 0.15f },
                 contentAlignment = Alignment.Center,
             ) {
                 Artwork(
@@ -146,20 +512,19 @@ fun KaraokeStage(
                 )
             }
 
-            // 2. Effetto olografico futuristico: griglia cyber all'orizzonte + particelle luminose + scanline laser.
+            // 2. Effetto olografico futuristico: griglia cyber all'orizzonte + scanline laser.
             Canvas(Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
-                val horizonY = h * 0.72f
+                val horizonY = h * 0.70f
 
-                // Raggi prospettici cyber-grid nella fascia inferiore
-                val cols = 7
+                val cols = 8
                 for (i in -cols..cols) {
                     val topX = w * 0.5f + i * (w * 0.055f)
                     val botX = w * 0.5f + i * (w * 0.18f)
                     drawLine(
                         brush = Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, CyberViolet.copy(alpha = 0.16f)),
+                            colors = listOf(Color.Transparent, CyberViolet.copy(alpha = 0.17f)),
                             startY = horizonY,
                             endY = h,
                         ),
@@ -169,8 +534,8 @@ fun KaraokeStage(
                     )
                 }
                 val scroll = (holoPhase * 0.45f) % 1f
-                for (row in 0..4) {
-                    val t = ((row + scroll) / 5f).coerceIn(0f, 1f)
+                for (row in 0..5) {
+                    val t = ((row + scroll) / 6f).coerceIn(0f, 1f)
                     val y = horizonY + (h - horizonY) * (t * t)
                     drawLine(
                         color = CyberCyan.copy(alpha = 0.04f + 0.14f * t),
@@ -180,8 +545,7 @@ fun KaraokeStage(
                     )
                 }
 
-                // Scanline laser olografica verticale ultra-sottile
-                val scanY = ((holoPhase * 0.18f) % 1f) * h
+                val scanY = ((holoPhase * 0.16f) % 1f) * h
                 drawLine(
                     brush = Brush.horizontalGradient(
                         listOf(
@@ -197,7 +561,7 @@ fun KaraokeStage(
                 )
             }
 
-            // 3. Contenuto testi (spinner, stato vuoto, oppure Karaoke sincronizzato 60fps).
+            // 3. Contenuto testi.
             when (lyricsState) {
                 Load.Idle, Load.Loading -> {
                     Column(
@@ -250,17 +614,19 @@ fun KaraokeStage(
                                 lastUserTouchMs = System.currentTimeMillis()
                             }
 
-                            // Auto-scroll fluido che centra la riga attiva nel mirino olografico.
-                            val centerOffsetPx = with(density) { -(stageHeight * 0.30f).roundToPx() }
-                            LaunchedEffect(activeIdx) {
+                            val centerOffsetPx = with(density) {
+                                -(stageHeight * (if (fullScreen) 0.36f else 0.30f)).roundToPx()
+                            }
+                            LaunchedEffect(activeIdx, fullScreen) {
                                 if (data.synced && activeIdx >= 0) {
                                     val userRecentlyScrolled = System.currentTimeMillis() - lastUserTouchMs < 2_800L
                                     if (!userRecentlyScrolled) {
-                                        runCatching {
+                                        try {
                                             listState.animateScrollToItem(
                                                 index = activeIdx,
                                                 scrollOffset = centerOffsetPx,
                                             )
+                                        } catch (_: Exception) {
                                         }
                                     }
                                 }
@@ -269,15 +635,14 @@ fun KaraokeStage(
                             LazyColumn(
                                 state = listState,
                                 contentPadding = PaddingValues(
-                                    top = stageHeight * 0.32f,
-                                    bottom = stageHeight * 0.38f,
-                                    start = 16.dp,
-                                    end = 16.dp,
+                                    top = if (fullScreen) stageHeight * 0.36f else stageHeight * 0.32f,
+                                    bottom = if (fullScreen) stageHeight * 0.44f else stageHeight * 0.38f,
+                                    start = if (fullScreen) 24.dp else 16.dp,
+                                    end = if (fullScreen) 24.dp else 16.dp,
                                 ),
-                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(if (fullScreen) 20.dp else 14.dp),
                                 modifier = Modifier.fillMaxSize(),
                             ) {
-                                // Pallini countdown neon durante l'intro strumentale prima della prima strofa.
                                 if (data.synced && activeIdx == -1 && lines.isNotEmpty()) {
                                     item(key = "intro-pulse") {
                                         IntroPulseIndicator(
@@ -292,8 +657,8 @@ fun KaraokeStage(
                                     if (!data.synced) {
                                         Text(
                                             line.text,
-                                            fontSize = 19.sp,
-                                            lineHeight = 26.sp,
+                                            fontSize = if (fullScreen) 23.sp else 19.sp,
+                                            lineHeight = if (fullScreen) 31.sp else 26.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             color = Color.White.copy(alpha = 0.88f),
                                             textAlign = TextAlign.Center,
@@ -306,6 +671,7 @@ fun KaraokeStage(
                                             distance = if (activeIdx < 0) (index + 1) else abs(index - activeIdx),
                                             isPast = activeIdx >= 0 && index < activeIdx,
                                             posMs = posMs,
+                                            fullScreen = fullScreen,
                                             onTap = {
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 lastUserTouchMs = 0L
@@ -316,60 +682,69 @@ fun KaraokeStage(
                                 }
                             }
 
-                            // Maschera di sfumatura morbida ai bordi superiore e inferiore del palco olografico.
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .height(36.dp)
-                                    .align(Alignment.TopCenter)
-                                    .background(
-                                        Brush.verticalGradient(
-                                            listOf(Color(0xFF0C0519), Color.Transparent),
+                            if (!fullScreen) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(36.dp)
+                                        .align(Alignment.TopCenter)
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(Color(0xFF0C0519), Color.Transparent),
+                                            ),
                                         ),
-                                    ),
-                            )
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .height(44.dp)
-                                    .align(Alignment.BottomCenter)
-                                    .background(
-                                        Brush.verticalGradient(
-                                            listOf(Color.Transparent, Color(0xFF0C0519)),
+                                )
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(44.dp)
+                                        .align(Alignment.BottomCenter)
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(Color.Transparent, Color(0xFF0C0519)),
+                                            ),
                                         ),
-                                    ),
-                            )
+                                )
 
-                            // Badge stato LIVE KARAOKE / TESTO in alto a destra nel palco.
-                            Surface(
-                                shape = CircleShape,
-                                color = Color(0xFF160A2C).copy(alpha = 0.86f),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (data.synced) CyberCyan.copy(alpha = 0.55f) else CyberViolet.copy(alpha = 0.4f),
-                                ),
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(12.dp),
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                // Pillola in alto a destra: indica KARAOKE SYNC e apre lo schermo intero al tocco (oltre al pinch-out).
+                                Surface(
+                                    onClick = { onToggleFullScreen?.invoke(true) },
+                                    shape = CircleShape,
+                                    color = Color(0xFF160A2C).copy(alpha = 0.90f),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (data.synced) CyberCyan.copy(alpha = 0.55f) else CyberViolet.copy(alpha = 0.4f),
+                                    ),
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(12.dp),
                                 ) {
-                                    Box(
-                                        Modifier
-                                            .size(6.dp)
-                                            .clip(CircleShape)
-                                            .background(if (data.synced) CyberCyan else CyberViolet),
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        if (data.synced) "KARAOKE SYNC" else "TESTO",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        letterSpacing = 1.3.sp,
-                                        color = Color.White,
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    ) {
+                                        Box(
+                                            Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(if (data.synced) CyberCyan else CyberViolet),
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            if (data.synced) "SCHERMO INTERO" else "ESPANDI",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            letterSpacing = 1.2.sp,
+                                            color = Color.White,
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Icon(
+                                            Icons.FullscreenThin,
+                                            contentDescription = "Schermo intero",
+                                            tint = CyberCyan,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -387,13 +762,14 @@ private fun KaraokeSyncedLine(
     distance: Int,
     isPast: Boolean,
     posMs: Long,
+    fullScreen: Boolean,
     onTap: () -> Unit,
 ) {
     val targetScale = when {
-        isActive -> 1.04f
+        isActive -> if (fullScreen) 1.06f else 1.04f
         distance == 1 -> 0.94f
         distance == 2 -> 0.89f
-        else -> 0.85f
+        else -> 0.84f
     }
     val scale by animateFloatAsState(
         targetValue = targetScale,
@@ -403,16 +779,16 @@ private fun KaraokeSyncedLine(
 
     if (!isActive) {
         val alpha = when (distance) {
-            1 -> 0.50f
-            2 -> 0.28f
-            3 -> 0.16f
-            else -> 0.10f
+            1 -> 0.52f
+            2 -> 0.30f
+            3 -> 0.18f
+            else -> 0.11f
         }
         val baseColor = if (isPast) Color(0xFFD5B8FF) else Color.White
         Text(
             text = line.text,
-            fontSize = 19.sp,
-            lineHeight = 25.sp,
+            fontSize = if (fullScreen) 22.sp else 19.sp,
+            lineHeight = if (fullScreen) 30.sp else 25.sp,
             fontWeight = FontWeight.Bold,
             color = baseColor.copy(alpha = alpha),
             textAlign = TextAlign.Center,
@@ -429,7 +805,6 @@ private fun KaraokeSyncedLine(
         return
     }
 
-    // Riga ATTIVA: capsula HUD olografica + sweep neon lettera-per-lettera + raggio laser di avanzamento.
     val spanEnd = line.words.lastOrNull()?.endMs ?: line.endMs
     val lineProgress = ((posMs - line.startMs).toFloat() / (spanEnd - line.startMs).coerceAtLeast(1L))
         .coerceIn(0f, 1f)
@@ -449,25 +824,22 @@ private fun KaraokeSyncedLine(
                 val wordColorBase = lerp(CyberCyan, CyberMagenta, (wIdx.toFloat() / wordCount).coerceIn(0f, 1f))
                 val sungTint = lerp(Color.White, wordColorBase, 0.28f)
                 when {
-                    // Parola già cantata: accesa con bagliore neon ciano-viola.
                     posMs >= word.endMs -> {
                         withStyle(
                             SpanStyle(
                                 color = sungTint,
                                 shadow = Shadow(
                                     color = wordColorBase.copy(alpha = 0.85f),
-                                    blurRadius = 20f,
+                                    blurRadius = 22f,
                                 ),
                             ),
                         ) { append(word.text) }
                     }
-                    // Parola non ancora raggiunta: cristallo satinato semitrasparente.
                     posMs <= word.startMs -> {
                         withStyle(
                             SpanStyle(color = Color.White.copy(alpha = 0.32f)),
                         ) { append(word.text) }
                     }
-                    // Parola IN CORSO: sweep laser fluido carattere-per-carattere!
                     else -> {
                         val wFrac = ((posMs - word.startMs).toFloat() / (word.endMs - word.startMs).coerceAtLeast(1L))
                             .coerceIn(0f, 1f)
@@ -480,7 +852,7 @@ private fun KaraokeSyncedLine(
                                     withStyle(
                                         SpanStyle(
                                             color = Color.White,
-                                            shadow = Shadow(color = CyberCyan, blurRadius = 26f),
+                                            shadow = Shadow(color = CyberCyan, blurRadius = 28f),
                                         ),
                                     ) { append(ch) }
                                 }
@@ -490,14 +862,13 @@ private fun KaraokeSyncedLine(
                                     ) { append(ch) }
                                 }
                                 else -> {
-                                    // Fronte d'onda laser incandescente sulla lettera esatta pronunciata adesso!
                                     val edgeColor = lerp(Color.White.copy(alpha = 0.36f), CyberCyan, cFill)
                                     withStyle(
                                         SpanStyle(
                                             color = lerp(edgeColor, Color.White, cFill * 0.65f),
                                             shadow = Shadow(
                                                 color = CyberMagenta.copy(alpha = cFill),
-                                                blurRadius = 30f * cFill,
+                                                blurRadius = 32f * cFill,
                                             ),
                                         ),
                                     ) { append(ch) }
@@ -518,31 +889,30 @@ private fun KaraokeSyncedLine(
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(
                 Brush.horizontalGradient(
                     listOf(
-                        CyberCyan.copy(alpha = 0.10f),
-                        CyberViolet.copy(alpha = 0.18f),
-                        CyberMagenta.copy(alpha = 0.10f),
+                        CyberCyan.copy(alpha = 0.11f),
+                        CyberViolet.copy(alpha = 0.20f),
+                        CyberMagenta.copy(alpha = 0.11f),
                     ),
                 ),
             )
             .clickable(onClick = onTap)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = if (fullScreen) 16.dp else 12.dp),
     ) {
         Text(
             text = annotated,
-            fontSize = 23.sp,
-            lineHeight = 30.sp,
+            fontSize = if (fullScreen) 28.sp else 23.sp,
+            lineHeight = if (fullScreen) 36.sp else 30.sp,
             fontWeight = FontWeight.ExtraBold,
-            letterSpacing = (-0.3).sp,
+            letterSpacing = (-0.4).sp,
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth(),
         )
-        Spacer(Modifier.height(8.dp))
-        // Raggio laser sottile sotto la frase attiva con scintilla luminosa sulla punta.
-        Canvas(Modifier.fillMaxWidth(0.72f).height(4.dp)) {
+        Spacer(Modifier.height(10.dp))
+        Canvas(Modifier.fillMaxWidth(0.76f).height(4.dp)) {
             val w = size.width
             val y = size.height / 2f
             drawLine(
@@ -569,9 +939,9 @@ private fun KaraokeSyncedLine(
                     brush = Brush.radialGradient(
                         colors = listOf(Color.White, CyberCyan.copy(alpha = 0.6f), Color.Transparent),
                         center = Offset(tipX, y),
-                        radius = 8.dp.toPx(),
+                        radius = 9.dp.toPx(),
                     ),
-                    radius = 8.dp.toPx(),
+                    radius = 9.dp.toPx(),
                     center = Offset(tipX, y),
                 )
             }
