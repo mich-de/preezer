@@ -1,5 +1,6 @@
 package it.michde.preezer.ui
 
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -9,11 +10,13 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -82,7 +85,9 @@ import it.michde.preezer.data.LyricsParser
 import it.michde.preezer.data.Track
 import it.michde.preezer.data.TrackLyrics
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.delay
 
 private val CyberCyan = Color(0xFF00F0FF)
 private val CyberViolet = Color(0xFFB45CFF)
@@ -607,27 +612,66 @@ fun KaraokeStage(
                         else -> {
                             val lines = data.lines
                             val activeIdx = if (data.synced) LyricsParser.activeLineIndex(lines, posMs) else -1
+                            val focusIdx = activeIdx.coerceAtLeast(0)
                             val listState = rememberLazyListState()
-                            var lastUserTouchMs by remember { mutableLongStateOf(0L) }
+                            val isUserDragging by listState.interactionSource.collectIsDraggedAsState()
+                            var hadUserDrag by remember { mutableStateOf(false) }
+                            if (isUserDragging) hadUserDrag = true
 
-                            if (listState.isScrollInProgress) {
-                                lastUserTouchMs = System.currentTimeMillis()
-                            }
+                            val halfStage = stageHeight * 0.50f
+                            val approxHalfItemPx = with(density) { (if (fullScreen) 42.dp else 34.dp).roundToPx() }
 
-                            val centerOffsetPx = with(density) {
-                                -(stageHeight * (if (fullScreen) 0.36f else 0.30f)).roundToPx()
-                            }
-                            LaunchedEffect(activeIdx, fullScreen) {
-                                if (data.synced && activeIdx >= 0) {
-                                    val userRecentlyScrolled = System.currentTimeMillis() - lastUserTouchMs < 2_800L
-                                    if (!userRecentlyScrolled) {
-                                        try {
-                                            listState.animateScrollToItem(
-                                                index = activeIdx,
-                                                scrollOffset = centerOffsetPx,
+                            // Porta il centro verticale esatto della riga `targetIdx` al 50% del palco.
+                            suspend fun centerLine(targetIdx: Int, animate: Boolean) {
+                                if (!data.synced || targetIdx !in lines.indices) return
+                                // Attende il frame di layout corrente così altezza e offset della nuova riga attiva sono già misurati.
+                                withFrameNanos { }
+                                var info = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIdx }
+                                if (info == null) {
+                                    if (animate) {
+                                        listState.animateScrollToItem(targetIdx, scrollOffset = approxHalfItemPx)
+                                    } else {
+                                        listState.scrollToItem(targetIdx, scrollOffset = approxHalfItemPx)
+                                    }
+                                    withFrameNanos { }
+                                    info = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIdx }
+                                }
+                                if (info != null) {
+                                    val delta = info.offset + info.size / 2f
+                                    if (abs(delta) > 1f) {
+                                        if (animate) {
+                                            listState.animateScrollBy(
+                                                value = delta,
+                                                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
                                             )
-                                        } catch (_: Exception) {
+                                        } else {
+                                            listState.scrollToItem(targetIdx, scrollOffset = (info.size / 2f).roundToInt())
                                         }
+                                    }
+                                }
+                            }
+
+                            // All'apertura o al cambio modalità full-screen, centra all'istante la riga attiva al frame 1.
+                            LaunchedEffect(fullScreen, lines.size, stageHeight) {
+                                if (data.synced && lines.isNotEmpty()) {
+                                    centerLine(focusIdx, animate = false)
+                                }
+                            }
+
+                            // Ad ogni cambio strofa cantata, scorre morbidamente tenendola sempre bloccata al centro.
+                            LaunchedEffect(focusIdx) {
+                                if (data.synced && !isUserDragging) {
+                                    centerLine(focusIdx, animate = true)
+                                }
+                            }
+
+                            // Se l'utente trascina col dito per sbirciare altre righe, appena stacca il dito riporta la parte cantata al centro.
+                            LaunchedEffect(isUserDragging) {
+                                if (data.synced && !isUserDragging && hadUserDrag && lines.isNotEmpty()) {
+                                    delay(550)
+                                    if (!isUserDragging) {
+                                        hadUserDrag = false
+                                        centerLine(focusIdx, animate = true)
                                     }
                                 }
                             }
@@ -635,24 +679,14 @@ fun KaraokeStage(
                             LazyColumn(
                                 state = listState,
                                 contentPadding = PaddingValues(
-                                    top = if (fullScreen) stageHeight * 0.36f else stageHeight * 0.32f,
-                                    bottom = if (fullScreen) stageHeight * 0.44f else stageHeight * 0.38f,
+                                    top = halfStage,
+                                    bottom = halfStage,
                                     start = if (fullScreen) 24.dp else 16.dp,
                                     end = if (fullScreen) 24.dp else 16.dp,
                                 ),
-                                verticalArrangement = Arrangement.spacedBy(if (fullScreen) 20.dp else 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(if (fullScreen) 22.dp else 14.dp),
                                 modifier = Modifier.fillMaxSize(),
                             ) {
-                                if (data.synced && activeIdx == -1 && lines.isNotEmpty()) {
-                                    item(key = "intro-pulse") {
-                                        IntroPulseIndicator(
-                                            posMs = posMs,
-                                            firstStartMs = lines.first().startMs,
-                                            phase = holoPhase,
-                                        )
-                                    }
-                                }
-
                                 itemsIndexed(lines, key = { i, l -> "lyr-$i-${l.startMs}" }) { index, line ->
                                     if (!data.synced) {
                                         Text(
@@ -668,17 +702,32 @@ fun KaraokeStage(
                                         KaraokeSyncedLine(
                                             line = line,
                                             isActive = index == activeIdx,
-                                            distance = if (activeIdx < 0) (index + 1) else abs(index - activeIdx),
+                                            isReadyFirst = activeIdx == -1 && index == 0,
+                                            distance = if (activeIdx < 0) index else abs(index - activeIdx),
                                             isPast = activeIdx >= 0 && index < activeIdx,
                                             posMs = posMs,
                                             fullScreen = fullScreen,
                                             onTap = {
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                lastUserTouchMs = 0L
                                                 onSeekMs(line.startMs)
                                             },
                                         )
                                     }
+                                }
+                            }
+
+                            // Pallini countdown neon sopra la prima riga centrata durante l'intro strumentale.
+                            if (data.synced && activeIdx == -1 && lines.isNotEmpty()) {
+                                Box(
+                                    Modifier
+                                        .align(Alignment.Center)
+                                        .padding(bottom = if (fullScreen) 110.dp else 86.dp),
+                                ) {
+                                    IntroPulseIndicator(
+                                        posMs = posMs,
+                                        firstStartMs = lines.first().startMs,
+                                        phase = holoPhase,
+                                    )
                                 }
                             }
 
@@ -759,6 +808,7 @@ fun KaraokeStage(
 private fun KaraokeSyncedLine(
     line: LyricLine,
     isActive: Boolean,
+    isReadyFirst: Boolean = false,
     distance: Int,
     isPast: Boolean,
     posMs: Long,
@@ -767,6 +817,7 @@ private fun KaraokeSyncedLine(
 ) {
     val targetScale = when {
         isActive -> if (fullScreen) 1.06f else 1.04f
+        isReadyFirst -> 1.0f
         distance == 1 -> 0.94f
         distance == 2 -> 0.89f
         else -> 0.84f
@@ -778,11 +829,12 @@ private fun KaraokeSyncedLine(
     )
 
     if (!isActive) {
-        val alpha = when (distance) {
-            1 -> 0.52f
-            2 -> 0.30f
-            3 -> 0.18f
-            else -> 0.11f
+        val alpha = when {
+            isReadyFirst -> 0.72f
+            distance == 1 -> 0.48f
+            distance == 2 -> 0.26f
+            distance == 3 -> 0.15f
+            else -> 0.09f
         }
         val baseColor = if (isPast) Color(0xFFD5B8FF) else Color.White
         Text(

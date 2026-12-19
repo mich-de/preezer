@@ -111,7 +111,7 @@ Documentazione completa: `DOCUMENTAZIONE.md`.
 - Base: GitHub main 1.8.0 (versionCode 11) → 1.8.1 (12). La copia locale vecchia 1.3.1+Top100 parziale è stata sostituita dal main attuale; Top100 non incluso.
 - 1.8.2 login fix: Innertube browse con Bearer NON deve portare `?key=` (rifiuto 400/403, sync vuota con "accesso attivo"); syncYt non ingoia più gli errori, rinnovo forzato+retry su 401/403. Shazam signInWithIdp: provare access_token prima di id_token (aud TV non registrata nel Firebase Shazam, 400 INVALID_IDP_RESPONSE verificato anonimo con payload fittizi; apiKey valida), mai riavviare device-code in automatico dopo rifiuto.
 
-## Grafiche Nano Banana e Karaoke Live futuristico (1.9.0 / 1.9.1)
+## Grafiche Nano Banana e Karaoke Live futuristico (1.9.0 – 1.9.2)
 
 - Grafiche complete generate con Nano Banana: nuova icona adattiva vinile neon viola con braccetto a "P" (`ic_launcher_bg_art.webp` + `ic_launcher_fg_art.webp` + icona monocromatica Material You), nuovo banner Android TV 16:9 (`drawable-xhdpi/banner.webp`), artwork olografici per `FlowHero`, `MixCard`, `MixBanner` e `GenreCard` (`bg_flow_hero.webp`, `bg_card_violet/sunset/ocean/emerald.webp`), texture macro-fotografica reale dei micro-solchi in `vinyl_overlay.png`, e illustrazione olografica `art_fallback_cover.webp` per stati vuoti (`EmptyStateArt`) e fallback copertine.
 - `data/Lyrics.kt`: `LyricsRepository` + `LyricsParser` con doppia sorgente (prima Deezer `song.getLyrics` `LYRICS_SYNC_JSON`, poi fallback pubblico `LRCLIB` standard/Enhanced LRC) e distribuzione sillabica parola-per-parola (`LyricWord`) con cache in memoria.
